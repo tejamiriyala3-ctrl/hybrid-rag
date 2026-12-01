@@ -8,6 +8,7 @@ from ..chunking import STRATEGIES
 from ..chunking.pipeline import load_documents
 from ..embeddings import EmbeddingError, OpenRouterEmbedder
 from ..indexing import Indexes, IndexingError, load_indexes
+from ..reranking import OpenRouterReranker, RerankError
 from ..retrieval import (
     CANDIDATES,
     DENSE_WEIGHT,
@@ -20,6 +21,7 @@ from ..retrieval import (
     search_vector,
 )
 from .questions import first_hit_rank, load_questions, locate, summarise
+from .rerank_report import print_rerank_report
 
 QUESTIONS = Path("evaluation/starter_questions.jsonl")
 SEARCHES = ("dense", "keyword", "hybrid")
@@ -52,14 +54,19 @@ def main() -> int:
         "--dense-weight", type=float, default=DENSE_WEIGHT,
         help="hybrid search: from 0 to 1, keyword search gets the rest (default 0.7)",
     )
+    parser.add_argument(
+        "--rerank", action="store_true",
+        help="also show what reranking changes (uses the API, costs about a cent)",
+    )
     parser.add_argument("--questions", type=Path, default=QUESTIONS)
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
     args = parser.parse_args()
     searches = SEARCHES if args.search == "all" else (args.search,)
     weight = args.dense_weight
-    use_dense = "dense" in searches or ("hybrid" in searches and weight > 0)
-    use_keyword = "keyword" in searches or "hybrid" in searches
-    embedder = None
+    # The reranking comparison needs both kinds of results.
+    use_dense = args.rerank or "dense" in searches or ("hybrid" in searches and weight > 0)
+    use_keyword = args.rerank or "keyword" in searches or "hybrid" in searches
+    embedder = reranker = None
 
     try:
         check_weight(weight)
@@ -69,13 +76,17 @@ def main() -> int:
         indexes = {name: load_indexes(args.data_dir, name) for name in args.strategy}
         for name, index in indexes.items():
             _check_positions(index, documents, name)
+        if args.rerank:
+            reranker = OpenRouterReranker()  # find a missing key before paying for anything
         if use_dense:
             embedder = OpenRouterEmbedder()
             for index in indexes.values():
                 check_model(index, embedder.model)
             # One embedding per question, shared by all strategies.
             vectors = dict(zip((q.id for q in questions), embedder([q.question for q in questions])))
-    except (EmbeddingError, FileNotFoundError, IndexingError, RetrievalError, ValueError) as error:
+    except (
+        EmbeddingError, FileNotFoundError, IndexingError, RerankError, RetrievalError, ValueError
+    ) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
 
@@ -83,6 +94,7 @@ def main() -> int:
     columns = [(name, search) for name in indexes for search in searches]
     ranks: dict[tuple[str, str], list[int | None]] = {column: [] for column in columns}
     either = {name: 0 for name in indexes}
+    searched = {}  # (question, strategy) -> dense and keyword results, for reranking
     exact = checked = 0
     if "hybrid" in searches:
         print(f"hybrid weights: dense {weight:g}, keyword {1 - weight:g}\n")
@@ -100,6 +112,7 @@ def main() -> int:
                 exact += {r.chunk_id for r in dense} == exact_ids(index, vector, CANDIDATES)
             if use_keyword:
                 keyword = keyword_search(index, question.question, CANDIDATES)
+            searched[question.id, name] = dense, keyword
             lists = {"dense": dense, "keyword": keyword}
             if "hybrid" in searches:
                 lists["hybrid"] = fuse(dense, keyword, weight)
@@ -138,6 +151,14 @@ def main() -> int:
               "(the most any merge of them could hold):")
         for name in indexes:
             print(f"  {name:<11}{either[name]}/{total}")
+    if reranker:
+        try:
+            print_rerank_report(questions, spans, searched, list(indexes), reranker)
+        except (RerankError, RetrievalError) as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 1
+        print(f"reranking: {reranker.model}, {reranker.calls} calls, {reranker.tokens} tokens, "
+              f"${reranker.cost:.6f}")
     if embedder:
         print(f"\nChromaDB returned the same chunks as an exact search in {exact} of {checked} searches.")
         print(f"embeddings: {embedder.model}, {embedder.tokens} tokens, ${embedder.cost:.8f}")

@@ -10,6 +10,7 @@ from .fusion import (
     hybrid_search,
     search_hybrid,
 )
+from .rerank import TOP_N, RerankedResult, order_by_score, rerank, score_chunks
 from .results import DEFAULT_K, Result, RetrievalError, check_request
 from .sparse import keyword_search, matched_words
 
@@ -17,7 +18,9 @@ __all__ = [
     "CANDIDATES",
     "DEFAULT_K",
     "DENSE_WEIGHT",
+    "TOP_N",
     "FusedResult",
+    "RerankedResult",
     "Result",
     "RetrievalError",
     "check_model",
@@ -29,6 +32,9 @@ __all__ = [
     "hybrid_search",
     "keyword_search",
     "matched_words",
+    "order_by_score",
+    "rerank",
+    "score_chunks",
     "search_hybrid",
     "search_vector",
 ]

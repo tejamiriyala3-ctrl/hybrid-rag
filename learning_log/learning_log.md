@@ -500,3 +500,84 @@ A question returns one merged list, the test report includes hybrid search, and 
 3. **Normal:** Why are 20 results taken from each search when the command shows only 10?
 
 Status: not answered yet.
+
+## Step 8: Reranking
+
+Plan item: Phase 2, item 4
+
+### Part A: Before building
+
+#### What we're building
+A second pass over the search results. A **reranker** reads the question together with each of the **20 candidates**, scores how relevant each one is, and keeps the **best 5**.
+
+#### Why
+- Dense search compares two embeddings made separately. A **cross-encoder** reads the question and the chunk together, so it can judge relevance more precisely.
+- It is slower per chunk, so it checks only the 20 candidates.
+- Its score is the first that judges relevance directly. Confidence scoring and "I don't know" will build on it later.
+
+**The cost:** only 5 chunks go to the answer writer. An answer the reranker places below 5th is lost for that question.
+
+#### The room for improvement
+Answers found for the 10 test questions. "Possible" is the most a reranker could reach, because it can only reorder the candidates.
+
+| Candidates | Strategy | In top 5 now | Possible in top 5 |
+|---|---|---|---|
+| Dense search | Fixed-size | 8 | 10 |
+| Dense search | Structure-aware | 7 | 10 |
+| Dense search | Semantic | 7 | 9 |
+| Hybrid 0.7 / 0.3 | Fixed-size | 6 | 10 |
+| Hybrid 0.7 / 0.3 | Structure-aware | 7 | 10 |
+| Hybrid 0.7 / 0.3 | Semantic | 6 | 9 |
+| Hybrid 0.5 / 0.5 | Fixed-size | 6 | 10 |
+| Hybrid 0.5 / 0.5 | Structure-aware | 7 | 8 |
+| Hybrid 0.5 / 0.5 | Semantic | 6 | 9 |
+
+Dense search and hybrid 0.7 / 0.3 give the same 20 chunks, so reranking them should end with the same top 5.
+
+#### Procedure
+1. Take the 20 candidates.
+2. Give the reranker the question and each chunk with its heading path, the same text both indexes use.
+3. Sort by reranker score and keep 5, showing each chunk's position before and after.
+4. Build the reranker as a replaceable part, so another model can be swapped in.
+5. Report results before and after reranking, and the score for the question that has no answer.
+6. Test with a fake reranker, so tests need no download or payment.
+
+#### Reranker options
+| Option | What it adds | Watch out for |
+|---|---|---|
+| Local cross-encoder: `ms-marco-MiniLM-L-6-v2` with `fastembed` | Free per question, reranking runs on your computer, one download of about 80 MB (Apache 2.0) | Trained on web search results, not code documentation. Adds 3 packages and moves `huggingface_hub` from 2.5.0 to 1.33.0 |
+| Hosted reranker through OpenRouter, such as Cohere | Existing API key, no model download | Sends chunk text to one more company (embedding already sends it through OpenRouter). Costs money per question |
+| LLM as judge | No separate reranking model | Needs the answer-writing model, which is not chosen yet. Slower per question |
+
+**Hosted cost for a full test report** (about 99 rerankings): roughly 0.01 US dollars with `cohere/rerank-5-fast`, priced per token, or about 0.20 with `cohere/rerank-v3.5`, priced per request. Prices are from OpenRouter's list on 1 December 2026.
+
+#### Tools
+The chosen reranker, and `pytest`. A local model would be saved in `data/models`, which Git ignores.
+
+#### Not in this step
+Writing answers, citations and confidence scoring.
+
+#### Done when
+A question returns 5 reranked chunks with scores, the test report compares before and after, and the tests pass.
+
+#### Decisions to make
+1. **Reranker:** choose one of the three options. Suggested: the local cross-encoder, because it is free and adds no further sharing of document text. Searching by meaning still needs the embedding service.
+2. **Suggested change A:** compare reranking dense search, hybrid 0.7 / 0.3 and hybrid 0.5 / 0.5, to inform the choice of weights.
+3. **Suggested change B:** a `--rerank` option showing positions before and after, reranked columns in the test report, and the top score for the unanswerable question.
+
+#### Changes noted
+- **Reranker:** hosted `cohere/rerank-5-fast` through OpenRouter, chosen because it is easier to deploy. Part A had suggested the local model. No new library was installed.
+- **A and B (accepted).** Run `python -m hybrid_rag.evaluation --rerank`, or add `--rerank` to a search.
+- To save calls, the report scores each chunk once per question and re-uses the score for the three candidate lists. A chunk's score was checked to be the same alone or among others.
+- **Measured:** reranking a structure-aware search costs about 0.06 US dollars per 1,000 questions, the full report with reranking about 0.003, and a call took 0.7 seconds on average.
+- **Results:** reranked dense and hybrid 0.7 / 0.3 candidates put the answer in the top 5 for 10 (fixed-size), 10 (structure-aware) and 8 (semantic) of 10 questions. With hybrid 0.5 / 0.5 the top 5 count fell from 10 to 8 for structure-aware, because two answers were no longer candidates, and was unchanged for the other two strategies. The weights and test questions are unchanged.
+- **Unanswerable question:** its best score was 0.256, while the lowest best score among the answered questions was 0.485 (dense candidates). This rests on one question, so no cut-off is chosen.
+- **One answer fell:** with semantic chunks, the error message answer moved from 4th to 9th. The reranker put the chunk naming the error first, but the fix is in the next chunk, the split found in Step 6.
+
+### Part B: After building (interview questions)
+
+1. **Scenario:** OpenRouter is unavailable for an hour. Which searches still work, and what happens when someone asks for reranked results?
+2. **Scenario:** A teammate suggests skipping the first search and sending all 251 chunks to the reranker for every question. What would you gain, and what would it cost?
+3. **Normal:** How does a cross-encoder compare a question with a chunk differently from dense search?
+
+Status: not answered yet.
