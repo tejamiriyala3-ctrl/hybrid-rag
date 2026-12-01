@@ -418,3 +418,85 @@ A question returns its ranked keyword results, the test report shows dense and k
 3. **Normal:** Why must the chunks and the question be split into words by the same function?
 
 Status: not answered yet.
+
+## Step 7: Fusion (Reciprocal Rank Fusion)
+
+Plan item: Phase 2, item 3
+
+### Part A: Before building
+
+#### What we're building
+A search that merges the dense and keyword results into **one ranked list**. This is **hybrid search**.
+
+#### How Reciprocal Rank Fusion (RRF) works
+Each chunk gets points for its **rank** in each list: weight / (60 + rank). The points are added, and a chunk missing from a list gets nothing from it. 60 is the standard constant.
+
+With weights of 0.7 for dense and 0.3 for keyword:
+
+| Chunk | Calculation | Score |
+|---|---|---|
+| 1st in dense only | 0.7 / 61 | 0.0115 |
+| 15th in dense and 3rd in keyword | 0.7 / 75 + 0.3 / 63 | 0.0141 |
+
+The second chunk wins: RRF **rewards chunks that both searches find**.
+
+#### Why
+- A chunk can stand out by meaning, by exact words or by both. Fusion considers both.
+- It produces the 20 candidates that Step 8 will rerank down to 5.
+
+#### What a trial on your test questions shows
+Each cell: answers in the top 10, MRR, and answers among the 20 candidates (out of 10).
+
+| Strategy | Dense only | Weights 0.7 / 0.3 | Weights 0.5 / 0.5 |
+|---|---|---|---|
+| Fixed-size | 9, 0.730, 10 | 8, 0.629, 10 | 8, 0.629, 10 |
+| Structure-aware | 8, 0.592, 10 | 7, 0.575, 10 | 7, 0.575, 8 |
+| Semantic | 8, 0.589, 9 | 8, 0.449, 9 | 7, 0.471, 9 |
+
+- **Fusion scored below dense search on this set**, at every weight tried (0.3 / 0.7 was also tried).
+- It helped when keyword search also found the answer: the Unix socket question rose from 13th to 6th with fixed-size chunks.
+- It hurt when keyword search missed the answer: with fixed-size chunks, the retry question fell from 1st to 8th.
+- Keyword search found no answer in its top 20 that dense search lacked in its top 20.
+- Ten questions are too few to choose weights. They were not adjusted, and neither was the constant 60.
+
+#### What the weights mean
+At 0.7 / 0.3, a chunk found **only** by keyword search can never reach the 20 candidates, because its best score (0.3 / 61 = 0.0049) is below the 20th dense chunk's (0.7 / 80 = 0.0088). Keyword search then only changes the order of chunks dense search found. It can add its own chunks once its weight is above about 0.43.
+
+#### Procedure
+1. Check the question and the weights: not negative, and not both zero.
+2. Take the top 20 from dense search and from keyword search on the same chunk strategy.
+3. Score every chunk by its ranks and sort, breaking ties by chunk ID.
+4. Keep up to 20 candidates and show the top 10, with each chunk's dense and keyword rank.
+5. Test with hand-calculated scores, one empty list, and weights of 1 and 0, which must reproduce a single search.
+
+#### The key design decision
+Fusion uses **ranks, not raw scores**. Its score only orders results; it does not say whether the documents contain an answer.
+
+#### Tools
+Plain Python and `pytest`. No new library. A question costs the same as a dense search.
+
+#### Not in this step
+Reranking (Step 8) and writing answers.
+
+#### Done when
+A question returns one merged list, the test report includes hybrid search, and the tests pass.
+
+#### Decisions to make
+1. **Suggested change A:** default weights of 0.7 dense and 0.3 keyword, adjustable with an option.
+2. **Suggested change B:** take 20 results from each search and keep 20 candidates for Step 8.
+3. **Suggested change C:** a `--search hybrid` option showing both ranks, hybrid columns in the test report, and dense search staying the default for now.
+
+#### Changes noted
+- No changes requested: **A, B and C** were applied as suggested.
+- The weights are set with one option, `--dense-weight` (0.7 by default); keyword search gets the rest.
+- The test report now also counts answers in the top 20 for every search. Run it with `--search all` (the default), `dense`, `keyword` or `hybrid`.
+- **Built results match the trial:** hybrid scored below dense search on this set, and held the same number of answers among its 20 candidates.
+- The test questions are unchanged.
+
+### Part B: After building (interview questions)
+
+1. **Scenario:** A teammate wants the system to answer "I don't know" whenever the top hybrid score is below 0.015. Why would that not work?
+2. **Scenario:** Dense search ranks an answer 1st, but the hybrid list places it 8th. How can that happen?
+3. **Normal:** Why are 20 results taken from each search when the command shows only 10?
+
+Status: not answered yet.

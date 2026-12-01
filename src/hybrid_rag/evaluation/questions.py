@@ -12,7 +12,8 @@ from ..chunking.models import Document
 from ..jsonl import read_jsonl
 from ..retrieval import Result
 
-CUTOFFS = (1, 5, 10)
+CUTOFFS = (1, 5, 10, 20)
+MRR_DEPTH = 10  # ranks below this count as a miss in the MRR
 
 
 @dataclass(frozen=True)
@@ -79,11 +80,12 @@ def first_hit_rank(results: list[Result], spans: list[AnswerSpan]) -> int | None
 
 
 def summarise(ranks: list[int | None]) -> dict[str, float]:
-    """How many questions were answered within the top 1, 5 and 10, and the MRR.
+    """How many questions were answered within the top 1, 5, 10 and 20, and the MRR.
 
-    MRR (mean reciprocal rank) averages 1 / rank of the first hit, counting a miss
-    as 0. It is 1.0 only if every answer comes first.
+    MRR (mean reciprocal rank) averages 1 / rank of the first hit in the top 10,
+    counting a miss as 0. It is 1.0 only if every answer comes first.
     """
     summary = {f"top {k}": sum(r is not None and r <= k for r in ranks) for k in CUTOFFS}
-    summary["MRR"] = sum(1 / r for r in ranks if r) / len(ranks) if ranks else 0.0
+    found = sum(1 / r for r in ranks if r and r <= MRR_DEPTH)
+    summary["MRR"] = found / len(ranks) if ranks else 0.0
     return summary

@@ -83,6 +83,12 @@ def test_the_summary_counts_cutoffs_and_averages_reciprocal_ranks():
     assert summary["MRR"] == pytest.approx((1 + 1 / 2 + 1 / 7) / 4)
 
 
+def test_a_rank_below_ten_counts_for_the_top_twenty_but_not_for_the_mrr():
+    summary = summarise([1, 15])
+    assert (summary["top 10"], summary["top 20"]) == (1, 2)
+    assert summary["MRR"] == pytest.approx(0.5)
+
+
 def test_every_starter_answer_is_found_exactly_once_in_the_sample_documents(tmp_path):
     ingest_path(ROOT / "sample_corpus" / "docs", tmp_path)
     loaded = {d.source_file: d for d in load_documents(tmp_path)}
