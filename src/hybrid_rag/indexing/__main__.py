@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 from ..chunking import STRATEGIES
-from ..embeddings import EmbeddingError, OpenRouterEmbedder
+from ..embeddings import CachedEmbedder, EmbeddingError, OpenRouterEmbedder, cache_path
 from .dedup import THRESHOLD, Finding, check_threshold
 from .pipeline import (
     IndexingError,
@@ -51,7 +51,7 @@ def main() -> int:
         for strategy in args.strategy:  # find missing chunk files before spending money
             read_chunks(args.data_dir, strategy)
         if not args.check:
-            embedder = OpenRouterEmbedder()
+            embedder = CachedEmbedder(OpenRouterEmbedder(), cache_path(args.data_dir))
         print(
             f"{'strategy':<11}{'chunk file':>11}{'skipped':>9}{'vectors':>9}{'BM25':>6}"
             f"{'close calls':>13}  in sync"
@@ -79,7 +79,7 @@ def main() -> int:
             print("\n".join(_describe(finding) for finding in report))
 
     if embedder:
-        print(f"\nembeddings: {embedder.model}, {embedder.tokens} tokens, ${embedder.cost:.6f}")
+        print(f"\nembeddings: {embedder.model}, {embedder.sent} chunks sent, {embedder.reused} from the saved copy")
         print(f"saved to {args.data_dir / 'index'}")
     return 0 if in_sync else 1
 

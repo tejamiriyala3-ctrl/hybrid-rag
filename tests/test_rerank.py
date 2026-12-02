@@ -78,8 +78,7 @@ def test_a_wrong_number_of_scores_is_an_error():
 
 class FakeEmbedder:
     model = MODEL
-    tokens = 0
-    cost = 0.0
+    texts = 0
 
     def __call__(self, texts):
         # A different similarity to every chunk, so the dense order has no ties.

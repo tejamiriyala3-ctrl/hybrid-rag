@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 
 from hybrid_rag.chunking import STRATEGIES, ChunkingConfig, build_chunks
-from hybrid_rag.embeddings import EmbeddingError, OpenRouterEmbedder
+from hybrid_rag.embeddings import CachedEmbedder, EmbeddingError, OpenRouterEmbedder, cache_path
 from hybrid_rag.indexing import build_index, check_index, load_indexes, read_chunks
 from hybrid_rag.ingestion import ingest_path
 
@@ -38,7 +38,9 @@ def main() -> int:
         edited = edited.replace(old, new)
 
     try:
-        embedder = OpenRouterEmbedder(env_file=ROOT / ".env")
+        embedder = CachedEmbedder(
+            OpenRouterEmbedder(env_file=ROOT / ".env"), cache_path(ROOT / "data")
+        )
         with tempfile.TemporaryDirectory() as folder:
             source, data = Path(folder) / "source", Path(folder) / "data"
             source.mkdir()
@@ -74,7 +76,7 @@ def main() -> int:
         print(f"error: {error}", file=sys.stderr)
         return 1
 
-    print(f"\nembeddings: {embedder.tokens} tokens, ${embedder.cost:.6f}")
+    print(f"\nembeddings: {embedder.model}, {embedder.sent} texts sent, {embedder.reused} from the saved copy")
     return 0
 
 

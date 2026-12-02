@@ -1,6 +1,6 @@
 """Steps 5 onwards: finding the chunks that answer a question."""
 
-from .dense import check_model, dense_search, exact_ids, search_vector
+from .dense import check_model, dense_search, search_vector
 from .fusion import (
     CANDIDATES,
     DENSE_WEIGHT,
@@ -27,7 +27,6 @@ __all__ = [
     "check_request",
     "check_weight",
     "dense_search",
-    "exact_ids",
     "fuse",
     "hybrid_search",
     "keyword_search",

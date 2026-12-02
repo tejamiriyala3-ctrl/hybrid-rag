@@ -8,7 +8,7 @@ import pytest
 from hybrid_rag.chunking.models import Chunk
 from hybrid_rag.indexing import build_index, load_indexes
 from hybrid_rag.jsonl import write_jsonl
-from hybrid_rag.retrieval import RetrievalError, dense_search, exact_ids, search_vector
+from hybrid_rag.retrieval import RetrievalError, dense_search, search_vector
 from hybrid_rag.retrieval.__main__ import build_parser
 
 MODEL = "fake-model"
@@ -91,14 +91,23 @@ def test_a_different_model_is_rejected_before_embedding(tmp_path):
         dense_search(index_of(tmp_path, VECTORS), "why?", must_not_run, "another-model")
 
 
-def test_the_search_agrees_with_an_exact_calculation(tmp_path):
+def test_the_search_is_exact(tmp_path):
+    """Checked against a plain calculation for each chunk, in the same order."""
     numbers = random.Random(7)
     vectors = [[numbers.gauss(0, 1) for _ in range(12)] for _ in range(60)]
     indexes = index_of(tmp_path, vectors)
+
+    def cosine(a, b):
+        return sum(x * y for x, y in zip(a, b)) / (
+            math.sqrt(sum(x * x for x in a)) * math.sqrt(sum(y * y for y in b))
+        )
+
     for _ in range(5):
         question = [numbers.gauss(0, 1) for _ in range(12)]
+        expected = sorted(range(60), key=lambda i: -cosine(vectors[i], question))[:10]
         found = search_vector(indexes, question, 10)
-        assert {r.chunk_id for r in found} == exact_ids(indexes, question, 10)
+        assert [r.chunk_id for r in found] == [f"abc:structure:{i}" for i in expected]
+        assert [r.score for r in found] == pytest.approx([cosine(vectors[i], question) for i in expected], abs=1e-5)
 
 
 def test_the_command_searches_structure_chunks_by_meaning_by_default():

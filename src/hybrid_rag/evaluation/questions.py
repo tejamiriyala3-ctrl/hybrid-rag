@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..chunking.models import Document
+from ..indexing import Indexes, IndexingError
 from ..jsonl import read_jsonl
 from ..retrieval import Result
 
@@ -61,6 +62,16 @@ def locate(documents: dict[str, Document], question: Question) -> list[AnswerSpa
             )
         spans.append(AnswerSpan(source_file, found[0].start(), found[0].end()))
     return spans
+
+
+def check_positions(indexes: Indexes, documents: dict[str, Document], strategy: str) -> None:
+    """Hits are judged by position, so the index must match the loaded documents."""
+    for chunk in indexes.chunks:
+        document = documents.get(chunk["source_file"])
+        if not document or document.text[chunk["start_char"] : chunk["end_char"]] != chunk["text"]:
+            raise IndexingError(
+                f"the '{strategy}' index is out of date. Run chunking and indexing again."
+            )
 
 
 def is_hit(chunk: dict, span: AnswerSpan) -> bool:

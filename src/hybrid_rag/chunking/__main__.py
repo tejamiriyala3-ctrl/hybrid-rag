@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from statistics import median
 
-from ..embeddings import EmbeddingError, OpenRouterEmbedder
+from ..embeddings import CachedEmbedder, EmbeddingError, OpenRouterEmbedder, cache_path
 from .pipeline import (
     STRATEGIES,
     ChunkingConfig,
@@ -32,7 +32,10 @@ def main() -> int:
             for name in args.strategy
         ]
         # Check for the API key before doing any work.
-        embedder = OpenRouterEmbedder() if "semantic" in args.strategy else None
+        embedder = (
+            CachedEmbedder(OpenRouterEmbedder(), cache_path(args.data_dir))
+            if "semantic" in args.strategy else None
+        )
         documents = load_documents(args.data_dir)
         print(f"{'strategy':<11}{'chunks':>7}{'min':>6}{'median':>8}{'max':>6}  code blocks split")
         for config in configs:
@@ -48,7 +51,7 @@ def main() -> int:
         return 1
 
     if embedder:
-        print(f"\nembeddings: {embedder.model}, {embedder.tokens} tokens, ${embedder.cost:.6f}")
+        print(f"\nembeddings: {embedder.model}, {embedder.sent} texts sent, {embedder.reused} from the saved copy")
     print(f"saved to {args.data_dir / 'chunks'}")
     return 0
 

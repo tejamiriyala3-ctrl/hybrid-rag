@@ -11,7 +11,7 @@ from pathlib import Path
 import openai
 from dotenv import load_dotenv
 
-from .embeddings import BASE_URL
+from .openrouter import BASE_URL
 
 Reranker = Callable[[str, list[str]], list[float]]  # one score per text, same order
 

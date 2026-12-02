@@ -6,8 +6,8 @@ from pathlib import Path
 
 from ..chunking import STRATEGIES
 from ..chunking.pipeline import load_documents
-from ..embeddings import EmbeddingError, OpenRouterEmbedder
-from ..indexing import Indexes, IndexingError, load_indexes
+from ..embeddings import CachedEmbedder, EmbeddingError, OpenRouterEmbedder, cache_path
+from ..indexing import IndexingError, load_indexes
 from ..reranking import OpenRouterReranker, RerankError
 from ..retrieval import (
     CANDIDATES,
@@ -15,12 +15,11 @@ from ..retrieval import (
     RetrievalError,
     check_model,
     check_weight,
-    exact_ids,
     fuse,
     keyword_search,
     search_vector,
 )
-from .questions import first_hit_rank, load_questions, locate, summarise
+from .questions import check_positions, first_hit_rank, load_questions, locate, summarise
 from .rerank_report import print_rerank_report
 
 QUESTIONS = Path("evaluation/starter_questions.jsonl")
@@ -28,16 +27,6 @@ SEARCHES = ("dense", "keyword", "hybrid")
 SCORE_DIGITS = {"dense": 3, "keyword": 1, "hybrid": 4}  # each search has its own scale
 LABEL = 36  # width of the question column
 CELL = 8  # width of one result column
-
-
-def _check_positions(indexes: Indexes, documents: dict, strategy: str) -> None:
-    """Hits are judged by position, so the index must match the loaded documents."""
-    for chunk in indexes.chunks:
-        document = documents.get(chunk["source_file"])
-        if not document or document.text[chunk["start_char"] : chunk["end_char"]] != chunk["text"]:
-            raise IndexingError(
-                f"the '{strategy}' index is out of date. Run chunking and indexing again."
-            )
 
 
 def main() -> int:
@@ -75,11 +64,11 @@ def main() -> int:
         spans = {q.id: locate(documents, q) for q in questions}
         indexes = {name: load_indexes(args.data_dir, name) for name in args.strategy}
         for name, index in indexes.items():
-            _check_positions(index, documents, name)
+            check_positions(index, documents, name)
         if args.rerank:
             reranker = OpenRouterReranker()  # find a missing key before paying for anything
         if use_dense:
-            embedder = OpenRouterEmbedder()
+            embedder = CachedEmbedder(OpenRouterEmbedder(), cache_path(args.data_dir))
             for index in indexes.values():
                 check_model(index, embedder.model)
             # One embedding per question, shared by all strategies.
@@ -95,7 +84,6 @@ def main() -> int:
     ranks: dict[tuple[str, str], list[int | None]] = {column: [] for column in columns}
     either = {name: 0 for name in indexes}
     searched = {}  # (question, strategy) -> dense and keyword results, for reranking
-    exact = checked = 0
     if "hybrid" in searches:
         print(f"hybrid weights: dense {weight:g}, keyword {1 - weight:g}\n")
     print(f"Rank of the first chunk holding the answer ('-' means not in the top {CANDIDATES})\n")
@@ -108,8 +96,6 @@ def main() -> int:
             if use_dense:
                 vector = vectors[question.id]
                 dense = search_vector(index, vector, CANDIDATES)
-                checked += 1
-                exact += {r.chunk_id for r in dense} == exact_ids(index, vector, CANDIDATES)
             if use_keyword:
                 keyword = keyword_search(index, question.question, CANDIDATES)
             searched[question.id, name] = dense, keyword
@@ -160,11 +146,11 @@ def main() -> int:
         print(f"reranking: {reranker.model}, {reranker.calls} calls, {reranker.tokens} tokens, "
               f"${reranker.cost:.6f}")
     if embedder:
-        print(f"\nChromaDB returned the same chunks as an exact search in {exact} of {checked} searches.")
-        print(f"embeddings: {embedder.model}, {embedder.tokens} tokens, ${embedder.cost:.8f}")
+        print()
+        print(f"embeddings: {embedder.model}, {embedder.sent} questions sent, {embedder.reused} from the saved copy")
     else:
         print("\nno API call, no cost")
-    return 0 if exact == checked else 1
+    return 0
 
 
 if __name__ == "__main__":

@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 from ..chunking import STRATEGIES
-from ..embeddings import EmbeddingError, OpenRouterEmbedder
+from ..embeddings import CachedEmbedder, EmbeddingError, OpenRouterEmbedder, cache_path
 from ..indexing import Indexes, IndexingError, load_indexes
 from ..reranking import OpenRouterReranker, RerankError
 from .dense import check_model, search_vector
@@ -96,7 +96,7 @@ def main() -> int:
             reranker = OpenRouterReranker()
         # Keyword search, and hybrid search with dense weight 0, need no embedding.
         if dense or (hybrid and weight > 0):
-            embedder = OpenRouterEmbedder()
+            embedder = CachedEmbedder(OpenRouterEmbedder(), cache_path(args.data_dir))
             for index in indexes.values():
                 check_model(index, embedder.model)
             (vector,) = embedder([question])
@@ -141,7 +141,7 @@ def main() -> int:
         return 1
     print()
     if embedder:
-        print(f"embedded the question: {embedder.tokens} tokens, ${embedder.cost:.8f}")
+        print(f"embedded the question with {embedder.model} ({embedder.sent} sent, {embedder.reused} from the saved copy)")
     if reranker and reranker.calls:
         print(f"reranked: {reranker.tokens} tokens, ${reranker.cost:.8f}")
     if not embedder and not (reranker and reranker.calls):

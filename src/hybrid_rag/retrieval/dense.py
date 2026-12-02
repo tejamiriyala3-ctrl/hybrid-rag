@@ -2,6 +2,11 @@
 
 Closeness is cosine similarity. No minimum score is applied here: deciding that
 nothing relevant was found belongs to later steps.
+
+The search is exact: the question is compared with every stored vector. ChromaDB
+only stores them. Its own approximate search sometimes missed a chunk at the edge
+of the top 20 on 4096-number vectors, and with a few hundred chunks an exact
+comparison takes a few milliseconds.
 """
 
 from collections.abc import Sequence
@@ -19,23 +24,24 @@ def check_model(indexes: Indexes, model: str) -> None:
         raise RetrievalError(
             f"the index was built with '{stored}' but the question would be embedded with "
             f"'{model}'. Vectors from different models cannot be compared: rebuild the "
-            "index or change EMBEDDING_MODEL."
+            "index or change OPENROUTER_EMBEDDING_MODEL."
         )
 
 
 def search_vector(indexes: Indexes, vector: Sequence[float], k: int = DEFAULT_K) -> list[Result]:
-    """The k closest chunks to an already embedded question, most similar first."""
-    found = indexes.collection.query(
-        query_embeddings=[list(vector)],
-        n_results=min(k, indexes.collection.count()),
-        include=["distances"],
-    )
-    # Chroma reports cosine distance, which is 1 minus the cosine similarity.
+    """The k closest chunks to an already embedded question, most similar first.
+
+    Similarities within a millionth of each other count as equal and are ordered by
+    chunk ID, so that rounding noise cannot change the order.
+    """
+    stored = indexes.collection.get(include=["embeddings"])
+    matrix = np.asarray(stored["embeddings"], dtype=float)
+    query = np.asarray(vector, dtype=float)
+    similarity = matrix @ query / (np.linalg.norm(matrix, axis=1) * np.linalg.norm(query))
     scored = sorted(
-        ((1 - distance, chunk_id)
-         for chunk_id, distance in zip(found["ids"][0], found["distances"][0], strict=True)),
-        key=lambda pair: (-pair[0], pair[1]),
-    )
+        zip(similarity.tolist(), stored["ids"], strict=True),
+        key=lambda pair: (-round(pair[0], 6), pair[1]),
+    )[:k]
     chunks = {chunk["chunk_id"]: chunk for chunk in indexes.chunks}
     return [Result(rank, score, chunks[chunk_id]) for rank, (score, chunk_id) in enumerate(scored, 1)]
 
@@ -48,15 +54,3 @@ def dense_search(
     check_model(indexes, model)
     (vector,) = embed([question])
     return search_vector(indexes, vector, k)
-
-
-def exact_ids(indexes: Indexes, vector: Sequence[float], k: int = DEFAULT_K) -> set[str]:
-    """The true k closest chunk IDs, by comparing with every stored vector.
-
-    Chroma's search is approximate, so this is used to check it.
-    """
-    stored = indexes.collection.get(include=["embeddings"])
-    matrix = np.asarray(stored["embeddings"], dtype=float)
-    query = np.asarray(vector, dtype=float)
-    similarity = matrix @ query / (np.linalg.norm(matrix, axis=1) * np.linalg.norm(query))
-    return {stored["ids"][i] for i in np.argsort(-similarity)[:k]}

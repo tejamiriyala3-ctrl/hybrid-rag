@@ -3,6 +3,7 @@
 from .questions import (
     AnswerSpan,
     Question,
+    check_positions,
     first_hit_rank,
     is_hit,
     load_questions,
@@ -13,6 +14,7 @@ from .questions import (
 __all__ = [
     "AnswerSpan",
     "Question",
+    "check_positions",
     "first_hit_rank",
     "is_hit",
     "load_questions",

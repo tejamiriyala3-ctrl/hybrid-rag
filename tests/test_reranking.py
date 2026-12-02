@@ -6,7 +6,7 @@ import httpx2  # the web library the openai package is built on
 import openai
 import pytest
 
-from hybrid_rag.embeddings import BASE_URL
+from hybrid_rag.openrouter import BASE_URL
 from hybrid_rag.reranking import DEFAULT_MODEL, OpenRouterReranker, RerankError
 
 
