@@ -95,6 +95,6 @@ def test_every_starter_answer_is_found_exactly_once_in_the_sample_documents(tmp_
     questions = load_questions(ROOT / "evaluation" / "starter_questions.jsonl")
 
     assert len({q.id for q in questions}) == len(questions)
-    assert sum(q.expected is None for q in questions) == 1
+    assert sum(q.expected is None for q in questions) == 7  # q11 to q17 have no answer in the documents
     for question in questions:
         assert len(locate(loaded, question)) == len(question.expected or ())

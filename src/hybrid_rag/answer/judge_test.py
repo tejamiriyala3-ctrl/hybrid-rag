@@ -12,7 +12,7 @@ from pathlib import Path
 from ..jsonl import read_jsonl
 from ..llm import Chat, ChatError, ChatReply
 from .confidence import completeness_score
-from .verify import COMPLETENESS_RULES, VERDICTS, ask_judge, read_parts
+from .verify import COMPLETENESS_RULES, VERDICTS, ask_judge, judge_chat, read_parts
 
 
 @dataclass(frozen=True)
@@ -42,7 +42,7 @@ def load_pairs(path: Path) -> list[JudgePair]:
 
 def run_judge_test(pairs: list[JudgePair], chat: Chat) -> tuple[list[JudgeRow], ChatReply]:
     """One request for all the pairs, the same way answers are judged."""
-    judgement, reply = ask_judge(chat, [(pair.claim, pair.source) for pair in pairs])
+    judgement, reply = ask_judge(judge_chat(chat), [(pair.claim, pair.source) for pair in pairs])
     rows = [JudgeRow(pair, judgement.verdicts.get(number, (None, ""))[0]) for number, pair in enumerate(pairs, 1)]
     return rows, reply
 
@@ -128,6 +128,7 @@ def run_completeness_test(cases: list[CompletenessCase], chat: Chat) -> tuple[li
         f"Case {number}\nQuestion: {case.question}\nAnswer:\n{case.answer}" for number, case in enumerate(cases, 1)
     )
     messages = [{"role": "system", "content": COMPLETENESS_TEST_SYSTEM}, {"role": "user", "content": body}]
+    chat = judge_chat(chat)
     reply = chat(messages)
     found = _read_cases(reply.text)
     if found is None:

@@ -74,6 +74,7 @@ class ChatChain:
         clients: list[openai.OpenAI] | None = None,
         models: list[str] | None = None,
         max_requests: int = MAX_REQUESTS,
+        max_tokens: int = MAX_TOKENS,
         sleep: Callable[[float], None] = time.sleep,
         env_file: Path = Path(".env"),
     ) -> None:
@@ -87,6 +88,7 @@ class ChatChain:
         configured = os.environ.get("ANSWER_MODELS", "")
         self.models = models or [m.strip() for m in configured.split(",") if m.strip()] or list(DEFAULT_MODELS)
         self.max_requests = max_requests
+        self.max_tokens = max_tokens
         self.sleep = sleep
         self._requests = [0]  # running total, so the use of the free allowance is visible
         self._listed: set[str] | None | bool = False  # False: not asked yet
@@ -95,10 +97,12 @@ class ChatChain:
     def requests(self) -> int:
         return self._requests[0]
 
-    def avoiding(self, model: str) -> "ChatChain":
+    def avoiding(self, model: str, max_tokens: int | None = None) -> "ChatChain":
         """The same chain, keys and request count, but asking `model` last.
 
         Used to have a different model judge an answer than the one that wrote it.
+        A judge may be allowed a longer reply (`max_tokens`): models that think before
+        they answer can use up a short limit and return nothing.
         `model` is the name a reply reported, which may carry a version after the
         name in the list, so a configured name that starts the reported one matches.
         """
@@ -108,6 +112,8 @@ class ChatChain:
 
         other = copy.copy(self)  # shares the key ring and the request counter
         other.models = [m for m in self.models if not same(m)] + [m for m in self.models if same(m)]
+        if max_tokens is not None:
+            other.max_tokens = max_tokens
         return other
 
     def __call__(self, messages: list[Message]) -> ChatReply:
@@ -157,7 +163,7 @@ class ChatChain:
             self._requests[0] += 1
             try:
                 response = self.ring.clients[number].chat.completions.create(
-                    model=model, messages=messages, temperature=0, max_tokens=MAX_TOKENS
+                    model=model, messages=messages, temperature=0, max_tokens=self.max_tokens
                 )
             except openai.AuthenticationError as error:
                 raise ChatError(

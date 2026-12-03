@@ -849,3 +849,97 @@ An answer comes back with its three parts, the total, the weakest part and an in
 
 Status: not answered yet.
 
+## Step 12: Saying "I don't know" properly
+
+Plan item: Phase 3, item 4
+
+### Part A: Before building
+
+#### What we're building
+A rule that stops the system from answering when the documents clearly do not contain the answer, and a **structured reply** to give instead of an answer. The plan asks for a reply that says what the system found, what it could not find, and which documents are worth checking by hand.
+
+#### Why
+- A fluent made-up answer is worse than no answer, and it is the failure that costs the reader's trust.
+- Step 9 already lets the model decline, and Step 10 catches unsupported claims after the fact. This step adds the first line of defence: **do not ask the model at all** when retrieval found nothing relevant. That also saves a free-model request.
+- A bare "I cannot answer" gives the reader nothing to do next. A list of the closest passages and documents does.
+
+#### How it works
+1. **The gate.** After reranking, look at the best chunk's relevance score (the same number as retrieval confidence in Step 11). If it is below a **threshold**, skip the answer model and return the structured reply.
+2. **The structured reply**, built by plain code without any model:
+   - **What was found:** the closest passages (up to 3), each with its document, heading, relevance score and the first lines of text, clearly labelled as the nearest text and not as an answer.
+   - **What could not be found:** the terms of the question that none of the closest passages contain (for example "email" and "send" for "How do I send an email with HTTPX?").
+   - **Where to look:** the documents the closest passages come from, best first, with their headings.
+   - **Why:** the score and the threshold, for example "best relevance 0.26, below the minimum 0.35".
+3. **The same reply when the model declines.** If the gate lets a question through but the model says the documents do not hold the answer (Step 9), the reader gets the same structured reply, with that as the reason.
+4. **Where it shows:** `python -m hybrid_rag.answer "question"` prints it; the starter-question check reports, for each question, whether it was answered or refused, and counts refusals of answerable questions (a cost) and answers to unanswerable ones (a risk).
+
+#### Choosing the threshold
+This is the decision that matters, and we have too little data. On the starter set the best reranker score was **0.256** for the one unanswerable question and **0.485 or higher** for the ten answerable ones (0.485 for structure-aware chunks, 0.533 and 0.539 for the other two). One unanswerable question cannot place a threshold. So the plan is:
+- Write **6 more unanswerable questions** for you to review: some plainly off topic, and some that sound related to the documents but are not covered (the hard kind, because the reranker may score them high).
+- Run the reranking report (`python -m hybrid_rag.evaluation --rerank`), which already prints the best score for each unanswerable question next to the answerable ones. It uses no answer-model requests.
+- Put the threshold in the gap between the highest unanswerable score and the lowest answerable score. If the two ranges overlap, show it and ask you, because then no threshold is right and a refusal would cost some answerable questions.
+- Keep it as a setting (`MIN_RETRIEVAL_CONFIDENCE` in `.env`, and `--min-confidence` on the command), so changing the reranker or the data does not need a code change.
+
+#### What it cannot do
+- The threshold belongs to **this reranker's score scale and this document set**. A different reranker needs a new threshold.
+- A question that sounds close to the documents but is not covered may score above the threshold. Then the model's own decline (Step 9) and the judge (Step 10) are the next lines of defence.
+- A question that needs two documents combined may have a low best score and be refused, although it could be answered.
+- Seven unanswerable questions is still a small sample. Phase 4 tests this on the 50-question suite.
+
+#### Not in this step
+Measuring refusal rates on the 50-question suite (Phase 4), and returning the structured reply from a web service (Phase 5).
+
+#### Done when
+A question with no relevant documents gets the structured reply without any answer-model request; a question the model declines gets the same reply; the threshold is chosen from data you have reviewed; the starter-question check reports refusals; and the tests pass.
+
+#### Decisions to make
+1. **The threshold:** choose it from the data after adding unanswerable questions (suggested), or use a fixed default now (0.35, roughly the middle of the gap between 0.256 and 0.485) and revisit it in Phase 4.
+2. **Suggested change A:** add 6 unanswerable questions to the starter set (you review them) so the threshold rests on 7 points and not 1.
+3. **Suggested change B:** list the question's terms that the closest passages do not contain, as "what could not be found". It is plain code, no model. Words are matched exactly, so "emails" would not match "email".
+4. **Suggested change C:** when the answer models cannot be used at all (every free request used up), return the same structured reply with the reason "the answer service is unavailable", instead of an error. The reader still gets the closest passages. This is the case that happened to us today.
+
+#### Changes noted
+- **Changes A, B and C accepted (3 December 2026),** with the threshold chosen from the data.
+- **A, six new unanswerable questions (q12 to q17),** added to `evaluation/starter_questions.jsonl` for you to review: four that sound related to HTTPX but are not covered (a GraphQL query, paginating a REST API, a limit of 10 requests per second, storing responses in SQLite) and two plainly off topic (sourdough bread, the 2018 football World Cup). Each topic was checked as absent from the documents by searching them.
+- **B, "what could not be found":** the words of the question (without common words) that appear in none of the three closest passages or their headings. Words are matched exactly, so a plural does not match its singular, and this is a hint, not proof.
+- **C, an unavailable answer service now gives the structured reply** with the closest passages, instead of an error. In the starter-question check it still stops early, because every later question would fail the same way.
+
+#### The threshold, from the data
+Best reranker score of each question (hybrid 0.7 / 0.3 candidates, structure-aware chunks):
+
+| Group | Best scores |
+|---|---|
+| Six unanswerable questions | 0.001, 0.001, 0.100, 0.253, 0.256, 0.276 (0.283 with hybrid 0.5) |
+| One near-miss unanswerable question (q14, the rate limit) | 0.471 |
+| Ten answerable questions | 0.485 to 0.842 (middle 0.687) |
+
+- **The first choice and why it was changed.** The plan said to put the threshold in the gap between the highest unanswerable score and the lowest answerable score, which here is only 0.471 to 0.485. A value such as 0.48 would separate all 17 questions but leaves only 0.005 of room: an answerable question scoring just lower would be refused. So the default is **0.38**, in the wide gap between the six clearly unrelated questions (0.283 at most) and everything else.
+- **What that leaves to the model:** the near-miss q14 gets past the gate, is shown to the model, and the model declines it (checked live with the threshold at 0.35 and again at 0.38). Its reply is the same structured one, with the reason "the model said the documents do not hold the answer". That costs one free-model request.
+- **How far to trust it:** 17 questions, one of them a near-miss. Phase 4 should test the threshold on the 50-question suite, with more near-miss questions. The threshold also belongs to this reranker and these documents.
+- **Where it is set:** `MIN_RETRIEVAL_CONFIDENCE` in `.env` (empty means the built-in 0.38) or `--min-confidence` on the command. A value outside 0 to 1 is rejected before anything costs money.
+
+#### What was built
+- `python -m hybrid_rag.answer "question"` refuses before asking the model when the best chunk is below the minimum. The structured reply shows: why (the score and the minimum), the closest 3 passages with document, heading, page, score and the first 220 characters, the words of the question that none of them contain, and up to 3 documents worth checking by hand with their best score and headings. The same reply is given when the model declines and when the service is unavailable.
+- The starter-question check counts refusals before the model, refusals by the model, unavailable service, answerable questions refused (a cost) and unanswerable questions answered (a risk), and prints the minimum used.
+- A refusal is a normal outcome, so the command exits with success.
+- 335 tests pass.
+
+#### Live results (3 December 2026)
+- **The judge test (Step 10 and 11):** the judge was right on 8 of 8 citation pairs and 4 of 4 completeness cases. It never approved a claim that was not supported. The pairs were judged by `baidu/ernie-5.5-flash-preview:free` and the cases by `nvidia/nemotron-3-ultra-550b-a55b:free`: the chain moved to other models as some were rate limited. Twelve cases is a rough picture only.
+- **The full check with confidence, on all 17 questions:**
+  - All 10 answerable questions were answered, the answer was among the 5 chunks every time, a cited chunk held it every time, there were no citation numbers matching no chunk and no answer without citations.
+  - All 7 unanswerable questions were refused before the model was asked, so no answerable question was refused and no unanswerable one was answered. At that point the threshold was 0.48, so q14 was refused too; with the final 0.38 it goes to the model instead, which declines it (checked on q11, q14 and q16 together).
+  - 22 claims were judged in 10 answers: 10 verified, 1 warning, 0 unsupported, 8 with no citation, and 3 not judged.
+  - Confidence totals ran from 0.55 to 0.94. Retrieval confidence of the answerable questions ran from 0.49 to 0.84.
+- **A fault found and fixed:** for q02 the judge failed because models that think first ran out of the 1000-word reply limit and returned nothing, so its 3 claims were "not judged" and the request limit for the question was spent. Judge requests now allow a reply of up to 4000 tokens. Run again alone, q02 was judged properly: 2 claims verified, 1 warning (a claim that combined events from different sources), completeness fully addressed, total confidence 0.71.
+- **Not re-run:** the full 17-question check was not repeated after that fix or after the threshold moved to 0.38, to save free requests. The numbers above are from the first run.
+- **A cosmetic fault:** a sentence ending in "etc." can show two full stops in the verification text.
+
+### Part B: After building (interview questions)
+
+1. **Scenario:** A user asks "How do I add a limit of 10 requests per second to HTTPX?". The closest passage is about connection limits and scores 0.47, and the minimum is 0.38. Describe what happens step by step, which parts of the system decide, and what the reader sees.
+2. **Scenario:** All the free answer models are rate limited when a user asks a question the documents do answer well. What does the system return now, how is that different from before Step 12, and why is it better than an error?
+3. **Normal:** Why is the answer model skipped when the best chunk's relevance is low, instead of asking it every time and letting it decide? Give two reasons.
+
+Status: not answered yet.
+

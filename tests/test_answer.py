@@ -177,6 +177,7 @@ def run(monkeypatch, *arguments):
 
 
 def patch_services(monkeypatch, chat):
+    monkeypatch.setenv("MIN_RETRIEVAL_CONFIDENCE", "0")  # the pretend reranker's scores are small
     monkeypatch.setattr(answer_command, "OpenRouterEmbedder", FakeEmbedder)
     monkeypatch.setattr(answer_command, "OpenRouterReranker", FakeReranker)
     monkeypatch.setattr(answer_command, "ChatChain", lambda: chat)
@@ -374,3 +375,141 @@ def test_the_check_shows_confidence_columns_and_the_unanswerable_retrieval_score
     assert "confidence (0 to 1; * means a part was unknown" in output
     assert "retrieval confidence of unanswerable q3:" in output
     assert "retrieval confidence of answerable questions:" in output
+
+
+# --- Step 12: saying "I don't know" ---
+
+
+from hybrid_rag.answer import DEFAULT_MIN_CONFIDENCE, format_refusal, min_confidence  # noqa: E402
+
+
+class FixedReranker(FakeReranker):
+    """Gives the first candidate `top` and each later one a little less."""
+
+    def __init__(self, top):
+        self.top = top
+
+    def __call__(self, question, documents):
+        self.calls += 1
+        return [self.top - 0.001 * i for i in range(len(documents))]
+
+
+def ask_with(data, question, chat, top, threshold):
+    return answer_question(
+        question, load_indexes(data, "structure"), FakeEmbedder(), MODEL, FixedReranker(top), chat,
+        min_confidence=threshold,
+    )
+
+
+def test_a_best_chunk_below_the_minimum_gets_no_answer_and_no_model_request(data):
+    chat = FakeChat("never used")
+    answer = ask_with(data, "pool answer", chat, top=0.26, threshold=0.35)
+
+    assert chat.sent == [] and answer.reply is None and answer.text == ""
+    assert answer.declined and not answer.uncited
+    refusal = answer.refusal
+    assert (refusal.reason, refusal.score, refusal.threshold) == ("low_retrieval", 0.26, 0.35)
+    assert "0.26" in refusal.detail and "0.35" in refusal.detail and "not asked" in refusal.detail
+
+
+def test_a_score_equal_to_the_minimum_is_still_answered_and_the_default_never_refuses(data):
+    assert ask_with(data, "pool answer", FakeChat("Yes [1]."), top=0.35, threshold=0.35).refusal is None
+    assert ask_with(data, "pool answer", FakeChat("Yes [1]."), top=0.01, threshold=0.0).refusal is None
+
+
+def test_the_refusal_says_what_was_found_what_was_not_and_where_to_look(data):
+    answer = ask_with(data, "send an email about the pool", FakeChat("x"), top=0.2, threshold=0.5)
+    refusal = answer.refusal
+
+    assert len(refusal.passages) == 3 and all(len(p.excerpt) <= 220 for p in refusal.passages)
+    assert refusal.passages[0].source_file == "guide.md" and refusal.passages[0].score == 0.2
+    assert "email" in refusal.missing_terms and "send" in refusal.missing_terms
+    assert "pool" not in refusal.missing_terms  # every passage talks about the pool
+    assert [d.source_file for d in refusal.documents] == ["guide.md"]
+    assert 1 <= len(refusal.documents[0].headings) <= 2
+
+    text = format_refusal(refusal)
+    assert "No answer was written" in text and "What was found (the closest passages, not answers):" in text
+    assert "these words from your question appear in none of those passages: send, email" in text
+    assert "Documents worth checking by hand:" in text and "guide.md (best relevance 0.20)" in text
+
+
+def test_when_every_word_is_found_the_reply_says_so(data):
+    answer = ask_with(data, "pool", FakeChat("x"), top=0.1, threshold=0.5)
+    assert answer.refusal.missing_terms == []
+    assert "every word of your question appears somewhere" in format_refusal(answer.refusal)
+
+
+def test_a_model_that_declines_gets_the_same_structured_reply(data):
+    chat = FakeChat(DECLINE)
+    answer = ask_with(data, "pool answer", chat, top=0.9, threshold=0.35)
+
+    assert len(chat.sent) == 1  # the model was asked this time
+    assert answer.declined and answer.refusal.reason == "model_declined" and answer.reply.model == "fake/model:free"
+    assert len(answer.refusal.passages) == 3 and "No answer: the model read the closest passages" in format_refusal(answer.refusal)
+
+
+def test_an_unavailable_answer_service_gives_the_closest_passages_not_an_error(data):
+    def down(messages):
+        raise ChatError("All 2 OpenRouter keys have used the daily limit for free models")
+
+    answer = ask_with(data, "pool answer", FakeChat(down), top=0.9, threshold=0.35)
+    assert answer.refusal.reason == "unavailable" and answer.reply is None
+    assert "daily limit" in answer.refusal.detail and len(answer.refusal.passages) == 3
+    assert "the answer service could not be used" in format_refusal(answer.refusal)
+
+
+@pytest.mark.parametrize("bad", [-0.1, 1.5])
+def test_a_minimum_outside_0_to_1_is_rejected_before_anything_is_called(data, bad):
+    with pytest.raises(RetrievalError, match="from 0 to 1"):
+        ask_with(data, "pool answer", FakeChat("x"), top=0.5, threshold=bad)
+
+
+def test_the_minimum_comes_from_the_setting_or_the_built_in_value(monkeypatch):
+    assert min_confidence() == DEFAULT_MIN_CONFIDENCE
+    monkeypatch.setenv("MIN_RETRIEVAL_CONFIDENCE", "0.6")
+    assert min_confidence() == 0.6
+    for bad in ("high", "2"):
+        monkeypatch.setenv("MIN_RETRIEVAL_CONFIDENCE", bad)
+        with pytest.raises(RetrievalError, match="MIN_RETRIEVAL_CONFIDENCE"):
+            min_confidence()
+
+
+def test_the_command_prints_the_structured_reply_and_makes_no_answer_request(data, monkeypatch, capsys):
+    chat = FakeChat("never used")
+    patch_services(monkeypatch, chat)
+    monkeypatch.setenv("MIN_RETRIEVAL_CONFIDENCE", "0.9")  # above the pretend reranker's scores
+    assert run(monkeypatch, "send an email about the pool", "--data-dir", str(data)) == 0
+    output = capsys.readouterr().out
+
+    assert "No answer was written" in output and "Documents worth checking by hand:" in output
+    assert "send, email" in output and "0 free-model requests" in output and chat.requests == 0
+
+
+def test_the_flag_overrides_the_setting_and_a_bad_value_costs_nothing(data, monkeypatch, capsys):
+    chat = FakeChat("Yes [1].")
+    patch_services(monkeypatch, chat)
+    monkeypatch.setenv("MIN_RETRIEVAL_CONFIDENCE", "0.9")
+    assert run(monkeypatch, "pool answer", "--min-confidence", "0", "--data-dir", str(data)) == 0
+    assert "Answer (written by" in capsys.readouterr().out
+
+    def no_service(*args):
+        raise AssertionError("no service should be created")
+
+    monkeypatch.setattr(answer_command, "OpenRouterEmbedder", no_service)
+    assert run(monkeypatch, "pool answer", "--min-confidence", "3", "--data-dir", str(data)) == 1
+    assert "from 0 to 1" in capsys.readouterr().err
+
+
+def test_the_check_counts_refusals_of_answerable_and_answers_to_unanswerable(data, questions, monkeypatch, capsys):
+    patch_services(monkeypatch, FakeChat("It is yes [1]."))
+    monkeypatch.setenv("MIN_RETRIEVAL_CONFIDENCE", "0.9")
+    assert run(monkeypatch, "--check", "--data-dir", str(data), "--questions", str(questions)) == 0
+    output = capsys.readouterr().out
+
+    assert "before asking the model (best chunk not relevant enough):" in output
+    assert "answerable questions refused (a cost):" in output and "unanswerable questions answered (a risk):" in output
+    assert output.count(" 3\n") >= 1  # all three questions were refused before asking the model
+    assert "minimum retrieval confidence for an answer: 0.90" in output
+    assert "unanswerable q3: declined, as it should" in output
+    assert "Models that answered: none" in output

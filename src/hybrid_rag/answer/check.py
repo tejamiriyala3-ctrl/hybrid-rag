@@ -25,10 +25,11 @@ class CheckRow:
     cited_holds: bool | None  # a cited chunk holds the answer (None if unanswerable)
     invalid: list[int]
     uncited: bool
-    model: str
+    model: str  # empty when no model was asked
     verification: Verification | None = None  # only when the judge was asked
     confidence: Confidence | None = None  # only when it was asked for
     retrieval: float | None = None  # the best chunk's relevance score, always known after reranking
+    refusal: str | None = None  # why no answer was written: low_retrieval, model_declined or unavailable
 
 
 def check_answer(
@@ -47,8 +48,9 @@ def check_answer(
         )
     return CheckRow(
         question.id, question.question, answerable, answer.declined, in_context, cited_holds,
-        answer.invalid, answer.uncited, answer.reply.model, verification, confidence,
+        answer.invalid, answer.uncited, answer.reply.model if answer.reply else "", verification, confidence,
         answer.sources[0].score if answer.sources else None,
+        answer.refusal.reason if answer.refusal else None,
     )
 
 
@@ -106,6 +108,13 @@ def print_check(rows: list[CheckRow]) -> None:
         print(f"  a cited chunk holds the answer:   {sum(bool(r.cited_holds) for r in answerable)}")
     print(f"  replies with citation numbers that match no chunk: {sum(bool(r.invalid) for r in rows)}")
     print(f"  answers that cite nothing:        {sum(r.uncited for r in rows)}")
+    print("\nrefusals (no answer written):")
+    for reason, label in (("low_retrieval", "before asking the model (best chunk not relevant enough)"),
+                          ("model_declined", "by the model (it said the documents do not hold the answer)"),
+                          ("unavailable", "because the answer service could not be used")):
+        print(f"  {label + ':':<68}{sum(r.refusal == reason for r in rows)}")
+    print(f"  answerable questions refused (a cost):                            {sum(r.answerable and r.declined for r in rows)}")
+    print(f"  unanswerable questions answered (a risk):                         {sum(not r.answerable and not r.declined for r in rows)}")
     if verified:
         totals = [row.verification for row in rows if row.verification and row.verification.checks]
         print(f"\nclaims judged in {len(totals)} answers: {sum(len(v.checks) for v in totals)}")
@@ -134,5 +143,5 @@ def print_check(rows: list[CheckRow]) -> None:
         print("  This is not the chance that an answer is right; Phase 4 tests how well it separates good from bad.")
     for row in others:
         print(f"unanswerable {row.id}: {'declined, as it should' if row.declined else 'DID NOT DECLINE'}")
-    print("Models that answered: " + ", ".join(sorted({r.model for r in rows})))
+    print("Models that answered: " + (", ".join(sorted({r.model for r in rows if r.model})) or "none"))
     print("This does not judge whether answers are correct. A verdict is a judge model's opinion, not proof.")

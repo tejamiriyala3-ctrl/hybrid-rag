@@ -19,6 +19,7 @@ from .citations import is_decline, read_citations
 from .pipeline import Answer
 
 MAX_PAIRS = 16  # claim-and-source pairs judged in one request; any more are left unjudged
+JUDGE_MAX_TOKENS = 4000  # models that think first can use up the 1000 an answer needs
 VERDICTS = ("supported", "partial", "unsupported")
 PART_STATUSES = ("addressed", "partial", "missing")
 _PART_WORDS = {"partly": "partial", "not addressed": "missing", "unaddressed": "missing"}
@@ -240,6 +241,11 @@ def read_judgement(text: str) -> Judgement | None:
     return None if verdicts is None else Judgement(verdicts, None)
 
 
+def judge_chat(chat: Chat, writer: str = "") -> Chat:
+    """The chain to judge with: not the model that wrote the answer, and a longer reply allowed."""
+    return chat.avoiding(writer, max_tokens=JUDGE_MAX_TOKENS) if hasattr(chat, "avoiding") else chat
+
+
 def ask_judge(
     chat: Chat, pairs: list[tuple[str, str]], question: str | None = None, answer: str | None = None
 ) -> tuple[Judgement, ChatReply]:
@@ -285,7 +291,7 @@ def verify_answer(
         texts = [
             (claims[index].statement, answer.sources[number - 1].chunk["text"]) for index, number in judged
         ]
-        judging = chat.avoiding(answer.reply.model) if hasattr(chat, "avoiding") else chat
+        judging = judge_chat(chat, answer.reply.model)
         try:
             judgement, judge = ask_judge(
                 judging, texts, answer.question if completeness else None, answer.text if completeness else None

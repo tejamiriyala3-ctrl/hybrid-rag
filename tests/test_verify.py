@@ -141,8 +141,9 @@ class FakeJudge:
         self.sent = []
         self.avoided = None
 
-    def avoiding(self, model):
+    def avoiding(self, model, max_tokens=None):
         self.avoided = model
+        self.max_tokens = max_tokens
         return self
 
     def __call__(self, messages):
@@ -164,6 +165,7 @@ def test_every_claim_is_judged_in_one_request_by_a_model_other_than_the_writer()
     result = verify_answer(answer, judge)
 
     assert len(judge.sent) == 1 and judge.avoided == "writer/model-20260101"
+    assert judge.max_tokens == 4000  # a judge may think first, so it is allowed a longer reply
     prompt = judge.sent[0][1]["content"]
     assert "Pair 3\nClaim: Pools are limited.\nSource:\nThird chunk text." in prompt
     assert [c.status for c in result.checks] == ["verified", "warning", "uncited"]
@@ -228,6 +230,13 @@ def test_the_writer_is_moved_to_the_end_even_when_the_reported_name_has_a_versio
     assert chain.avoiding("nvidia/big-20261001").models == ["google/small:free", "openrouter/free", "nvidia/big:free"]
     assert chain.models == ["nvidia/big:free", "google/small:free", "openrouter/free"]  # unchanged
     assert chain.avoiding("someone/else").models == chain.models
+
+
+def test_a_judge_chain_can_be_given_a_longer_reply_limit_without_changing_the_original():
+    chain = chain_of(["a:free"])
+    assert chain.max_tokens == 1000
+    assert chain.avoiding("x", max_tokens=4000).max_tokens == 4000 and chain.max_tokens == 1000
+    assert chain.avoiding("x").max_tokens == 1000
 
 
 def test_the_judge_chain_shares_the_request_count_and_used_up_keys():

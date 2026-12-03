@@ -9,3 +9,9 @@
 {"id": "q09", "question": "What does SSL_CERT_DIR do?", "expected": [{"source_file": "environment_variables.txt", "snippet": "HTTPX will load CA certificates from this directory"}, {"source_file": "advanced/ssl.html", "snippet": "httpx does respect the SSL_CERT_FILE and SSL_CERT_DIR environment variables"}]}
 {"id": "q10", "question": "I get the error PRE_MAC_LENGTH_TOO_LONG. What is wrong?", "expected": [{"source_file": "troubleshooting.md", "snippet": "HTTPX does not properly support HTTPS proxies at this time."}]}
 {"id": "q11", "question": "How do I send an email with HTTPX?", "expected": null}
+{"id": "q12", "question": "How do I send a GraphQL query with HTTPX?", "expected": null}
+{"id": "q13", "question": "How do I paginate through all the pages of a REST API with HTTPX?", "expected": null}
+{"id": "q14", "question": "How do I add a limit of 10 requests per second to HTTPX?", "expected": null}
+{"id": "q15", "question": "How do I store HTTPX responses in a SQLite database?", "expected": null}
+{"id": "q16", "question": "What is the best way to bake sourdough bread?", "expected": null}
+{"id": "q17", "question": "Who won the football World Cup in 2018?", "expected": null}

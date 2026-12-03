@@ -186,3 +186,10 @@ def test_free_text_models_are_listed_largest_first():
         http_client=httpx2.Client(transport=httpx2.MockTransport(lambda r: httpx2.Response(200, json=data))),
     )
     assert free_text_models(client) == [("b/big:free", 99), ("a/small:free", 10)]
+
+
+def test_the_reply_limit_sent_with_each_request_is_the_chains_own():
+    chain, requests = chain_with(lambda model, key, body: good("ok"))
+    chain(MESSAGES)
+    chain.avoiding("zzz", max_tokens=4000)(MESSAGES)
+    assert [body["max_tokens"] for _, _, body in requests] == [1000, 4000]

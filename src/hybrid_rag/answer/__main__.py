@@ -25,6 +25,7 @@ from .judge_test import (
 )
 from .pipeline import answer_question
 from .prompt import source_line
+from .refusal import check_min_confidence, format_refusal, min_confidence
 from .verify import format_verification, verify_answer
 
 QUESTIONS = Path("evaluation/starter_questions.jsonl")
@@ -42,6 +43,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--dense-weight", type=float, default=DENSE_WEIGHT,
         help="from 0 to 1, keyword search gets the rest (default 0.7)",
+    )
+    parser.add_argument(
+        "--min-confidence", type=float, default=None, metavar="SCORE",
+        help="no answer is written when the best chunk's relevance score is below this "
+             "(default: MIN_RETRIEVAL_CONFIDENCE in .env, else the built-in value)",
     )
     parser.add_argument(
         "--check", action="store_true",
@@ -113,6 +119,8 @@ def main() -> int:
     stopped = None  # a chat failure partway through --check: the finished rows are still shown
     try:
         check_weight(args.dense_weight)
+        if args.min_confidence is not None:
+            check_min_confidence(args.min_confidence)
         if args.question:
             check_request(args.question, 1)
         indexes = load_indexes(args.data_dir, args.strategy)
@@ -133,10 +141,11 @@ def main() -> int:
         check_model(indexes, embedder.model)
         reranker = OpenRouterReranker()
         chat = ChatChain()
+        threshold = args.min_confidence if args.min_confidence is not None else min_confidence()
 
         def ask(text: str):
             return answer_question(
-                text, indexes, embedder, embedder.model, reranker, chat, args.dense_weight
+                text, indexes, embedder, embedder.model, reranker, chat, args.dense_weight, threshold
             )
 
         def judge(answer):
@@ -149,6 +158,9 @@ def main() -> int:
                 print(f"[{number}/{len(questions)}] {question.id}", file=sys.stderr)
                 try:
                     answer = ask(question.question)
+                    if answer.refusal and answer.refusal.reason == "unavailable":
+                        stopped = answer.refusal.detail  # every question after this would fail the same way
+                        break
                     verification = judge(answer)
                     confidence = compute_confidence(answer, verification) if args.confidence else None
                     rows.append(check_answer(question, spans[question.id], answer, verification, confidence))
@@ -170,6 +182,7 @@ def main() -> int:
 
     if args.check:
         print_check(rows)
+        print(f"minimum retrieval confidence for an answer: {threshold:.2f}")
         if stopped:
             print(f"\nSTOPPED after {len(rows)} of {len(questions)} questions: {stopped}")
     else:
@@ -188,6 +201,12 @@ def main() -> int:
 
 def _print_answer(answer) -> None:
     print(f"Question: {answer.question}\n")
+    if answer.refusal:
+        print(format_refusal(answer.refusal))
+        if answer.reply:
+            for skipped in answer.reply.skipped:
+                print(f"\n  skipped first: {skipped}")
+        return
     print(f"Answer (written by {answer.reply.model}, key {answer.reply.key_number}):")
     print(answer.text)
     print("\nSources:")
