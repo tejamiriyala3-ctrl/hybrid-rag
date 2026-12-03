@@ -18,3 +18,7 @@ __pycache__/
 
 # Course material, not for publishing
 *.docx
+
+# Private documents: never publish these
+*.pages
+/documents/

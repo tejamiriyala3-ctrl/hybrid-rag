@@ -47,7 +47,7 @@ def main() -> int:
     if everything:
         paths = git("ls-files", "-co", "--exclude-standard", "-z").decode().split("\0")
     else:
-        paths = git("diff", "--cached", "--name-only", "-z").decode().split("\0")
+        paths = git("diff", "--cached", "--name-only", "--diff-filter=d", "-z").decode().split("\0")  # not deleted files
     paths = [p for p in paths if p]
     if not paths:
         print("no files to check. Did you run git add?")

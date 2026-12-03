@@ -28,7 +28,7 @@ from .prompt import source_line
 from .refusal import check_min_confidence, format_refusal, min_confidence
 from .verify import format_verification, verify_answer
 
-QUESTIONS = Path("evaluation/starter_questions.jsonl")
+QUESTIONS = Path("evaluation/golden.jsonl")
 JUDGE_PAIRS = Path("evaluation/judge_pairs.jsonl")
 COMPLETENESS_CASES = Path("evaluation/completeness_cases.jsonl")
 

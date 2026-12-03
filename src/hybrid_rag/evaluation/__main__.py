@@ -22,7 +22,7 @@ from ..retrieval import (
 from .questions import check_positions, first_hit_rank, load_questions, locate, summarise
 from .rerank_report import print_rerank_report
 
-QUESTIONS = Path("evaluation/starter_questions.jsonl")
+QUESTIONS = Path("evaluation/golden.jsonl")
 SEARCHES = ("dense", "keyword", "hybrid")
 SCORE_DIGITS = {"dense": 3, "keyword": 1, "hybrid": 4}  # each search has its own scale
 LABEL = 36  # width of the question column

@@ -943,3 +943,69 @@ Best reranker score of each question (hybrid 0.7 / 0.3 candidates, structure-awa
 
 Status: not answered yet.
 
+## Step 13: Golden question set
+
+Plan item: Phase 4, item 1 (Phase 4 has three steps: this one, the automatic metrics in Step 14, and the chunking comparison in Step 15)
+
+### Part A: Before building
+
+#### What we're building
+A hand-checked set of **60 questions**, each with the answer a good system should give and the exact place in the documents where that answer is. It becomes the fixed exam that every later change to the system is measured against. It grows the 17 starter questions we already have.
+
+#### Why
+- So far we judged the system on 10 questions we looked at while building it. Every choice we made (chunk sizes, weights, the refusal threshold) was shaped by those questions, so the scores flatter the system.
+- "Does this change help?" needs the same questions every time, with answers written down before the system is run, so that the system cannot grade itself.
+- Steps 14 and 15 and the final case study ("X percent faithful, Y percent citation accuracy on a 50-question suite") all rest on this set.
+
+#### What each question carries
+- **id and category**: lookup, multi-hop, no-answer or ambiguous.
+- **the question**, written in plain words, not copied from the documents. If a question reuses the documents' own words, keyword search looks better than it is.
+- **the golden answer**: one to three sentences written from the documents, not from anything the system produced.
+- **key points** (change A): the separate facts a correct answer must contain, for example "5 seconds" and "TimeoutException". Step 14's judge will tick them off, which is steadier than asking it "is this right?".
+- **evidence**: where the answer is, as a file and a short snippet that occurs exactly once (the same method as the starter questions). A multi-hop question has several pieces of evidence, **all of which** must be found (change B).
+- **split**: dev or test (see below).
+
+#### The four kinds of question (60 in all)
+| Kind | Count | What it checks |
+|---|---|---|
+| Lookup | 32 | One fact in one place: an option, a default, an error, an environment variable, a code example, an answer inside the PDF or a table. The 10 answerable starter questions are part of these. |
+| Multi-hop | 10 | The answer needs two separate documents or sections combined (for example a setting from one page and its effect from another). |
+| No answer | 9 | The documents do not hold it. Our 7 starter ones, plus 2 more. The right behaviour is a refusal. |
+| Ambiguous | 9 | The question can be read two ways or leaves something out (for example "How do I set a timeout?" when there are connect, read, write and pool timeouts). The golden answer lists the readings, and a good reply covers them or asks which is meant. |
+
+Questions are spread over all 25 documents, so no part of the corpus is untested, and a check at the end confirms that.
+
+#### Keeping the exam honest: a held-out test set
+- The 17 starter questions already influenced what we built, so they are marked **dev**.
+- Of the 43 new questions, about 20 are marked **test** and are not looked at or used for any tuning. They are run once at the end for the figures that go in the case study. The rest are **dev**, used for tuning, so the test numbers are not inflated by our own choices.
+
+#### How it is written
+1. I read the documents and draft the questions, golden answers, key points and evidence in batches.
+2. **You review every question** (a readable list is printed for that). A question you think is unfair, unclear or wrong is changed or dropped. Nothing is used for scoring until you have reviewed it.
+3. A checker confirms that ids are unique, every snippet occurs exactly once, the counts per kind and split are as planned, every document appears, and every multi-hop question has evidence in at least two different places.
+
+#### Limits to know
+- I draft the questions, so they carry my sense of what is interesting. Your review is what makes them "hand-checked", and a few of them are best written or rewritten by you.
+- 60 questions give rough numbers: one question is almost 2 percentage points, and the test set of 20 is smaller still. The case study should say so.
+- The documents are one project's public documentation. The numbers say nothing about other kinds of documents.
+- The no-answer and ambiguous kinds are the hardest to write fairly. A no-answer question must be checked as truly absent, and an ambiguous one must be ambiguous in the documents' own terms.
+
+#### Not in this step
+Running the system over the set and computing the four metrics (Step 14), and comparing chunking strategies (Step 15).
+
+#### Done when
+`evaluation/golden.jsonl` holds 60 reviewed questions with answers, key points, evidence and split; the checker passes; the existing evaluation commands can read the file; and the tests pass.
+
+#### Decisions to make
+1. **Size and mix:** 60 questions (32 lookup, 10 multi-hop, 9 no-answer, 9 ambiguous) as above, or a different count or mix. The plan asks for at least 50.
+2. **The held-out split:** about 20 test questions that are not used for tuning (suggested), or no split.
+3. **Suggested change A:** a golden answer and key points on every question, so Step 14 has a checklist to score against.
+4. **Suggested change B:** multi-hop evidence made of several required places (all must be found), by extending how the question file is read. Old files keep working.
+5. **Suggested change C:** a checker (`python -m hybrid_rag.evaluation.golden --validate`) and a readable list of every question for your review (`--list`), both with tests.
+
+#### Changes noted
+- **The documents were replaced (3 December 2026), before this step was built.** The HTTPX documentation is gone from the working copy and the index. The system now indexes your two machine-learning study notes, kept in `documents/` (ignored by Git, so they are never published): `ml-notes-part1.pdf` (91 pages) and `ml-notes-part2.pdf` (38 pages). They were renamed from "Hybrid rag 100 pagees of ML .pdf" and "Hybrid Rag 100 pages of ml  new.pdf".
+- **What was removed:** the whole `data/` folder (raw files, records, chunks, the vector index and the saved embeddings), the `sample_corpus/` folder and the 17 HTTPX starter questions. They remain in Git's history. The judge test pairs and completeness cases were rewritten on the new notes (same shape: 8 pairs, 4 cases). `scripts/demo_dedup.py` now takes the start of one of your documents. The file `rag_corpus_exact.pdf` (a dump of the HTTPX corpus, not created by the code) was left in the project folder for you to delete.
+- **What was built on the new documents:** 129 records (one per page), 173 fixed, 219 structure-aware and 208 semantic chunks, no duplicates skipped. A first question ("What are the three building blocks of a learning algorithm?") was answered with citations from the right page, and an off-topic question was given a relevance score of 0.00.
+- **This step changes accordingly.** There are two documents and no headings (the PDFs have no heading structure, so structure-aware chunking works on paragraphs), so "spread over all 25 documents" becomes "spread over both documents and all their parts", and a multi-hop question needs two separate sections, ideally one from each document. The 0.38 refusal threshold and the earlier scores all belong to HTTPX and must be re-checked on the new notes with the new unanswerable questions. The numbers in Steps 5 to 12 above are history for the HTTPX corpus.
+

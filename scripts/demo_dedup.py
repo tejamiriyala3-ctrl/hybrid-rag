@@ -1,54 +1,72 @@
-"""Show duplicate removal on real embeddings, without touching data/.
+"""Show duplicate removal on real embeddings, without touching data/'s indexes.
 
-Run:  .venv/bin/python scripts/demo_dedup.py
+Run:  .venv/bin/python scripts/demo_dedup.py [document.pdf]
 
-Puts one sample page and a renamed, lightly edited copy of it into a temporary
-folder, then loads, chunks and indexes both. It calls the embedding API (well
-under a cent) and deletes the folder afterwards.
+Takes the start of one of your documents (by default the second ML PDF in
+documents/), makes a renamed copy with a few small rewordings, puts both into a
+temporary folder, then loads, chunks and indexes them. It calls the embedding API
+(a handful of free requests, fewer when the text was embedded before) and deletes
+the folder afterwards.
 """
 
+import re
 import sys
 import tempfile
 from pathlib import Path
 
 from hybrid_rag.chunking import STRATEGIES, ChunkingConfig, build_chunks
+from hybrid_rag.chunking.pipeline import load_documents
 from hybrid_rag.embeddings import CachedEmbedder, EmbeddingError, OpenRouterEmbedder, cache_path
 from hybrid_rag.indexing import build_index, check_index, load_indexes, read_chunks
 from hybrid_rag.ingestion import ingest_path
 
 ROOT = Path(__file__).resolve().parent.parent
-PAGE = ROOT / "sample_corpus" / "docs" / "advanced" / "event-hooks.md"
-COPY_NAME = "event-hooks_copy.md"  # sorts after the original, so the original is kept
+DEFAULT = ROOT / "documents" / "ml-notes-part2.pdf"
+PAGE_NAME = "page.md"
+COPY_NAME = "page_copy.md"  # sorts after the original, so the original is kept
+SAMPLE = 4000  # characters of the document that are used
 
-# Small rewordings, as when someone revises a copied page. The rest is unchanged.
-EDITS = [
-    ("allows you to register", "lets you register"),
-    ("There are currently two event hooks:", "At the moment there are two event hooks:"),
-    ("The hooks are also allowed to modify", "Hooks may also change"),
+# Small rewordings, as when someone revises a copied page. Whole words only; the rest is unchanged.
+CANDIDATES = [
+    ("because", "since"), ("also", "additionally"), ("important", "key"), ("example", "instance"),
+    ("use", "apply"), ("shows", "demonstrates"), ("whole", "entire"), ("simple", "basic"),
+    ("big", "large"), ("many", "several"), ("goal", "aim"), ("helps", "assists"),
 ]
 
 
-def main() -> int:
-    original = PAGE.read_text(encoding="utf-8")
-    edited = original
-    for old, new in EDITS:
-        if old not in edited:
-            print(f"error: the sample page no longer contains '{old}'", file=sys.stderr)
-            return 1
-        edited = edited.replace(old, new)
+def reword(text: str) -> tuple[str, int]:
+    """The text with some whole words swapped, and how many different words were swapped."""
+    swapped = 0
+    for old, new in CANDIDATES:
+        text, count = re.subn(rf"\b{old}\b", new, text)
+        swapped += bool(count)
+    return text, swapped
 
+
+def main() -> int:
+    source_document = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT
     try:
         embedder = CachedEmbedder(
             OpenRouterEmbedder(env_file=ROOT / ".env"), cache_path(ROOT / "data")
         )
         with tempfile.TemporaryDirectory() as folder:
-            source, data = Path(folder) / "source", Path(folder) / "data"
+            scratch, source, data = (Path(folder) / name for name in ("scratch", "source", "data"))
             source.mkdir()
-            (source / PAGE.name).write_text(original, encoding="utf-8")
+            ingest_path(source_document, scratch)  # only to read its text
+            documents = load_documents(scratch)
+            if not documents:
+                print(f"error: nothing could be read from {source_document}", file=sys.stderr)
+                return 1
+            original = documents[0].text[:SAMPLE]
+            edited, swapped = reword(original)
+            if swapped < 3:
+                print("error: this text has too few of the words the demo rewords", file=sys.stderr)
+                return 1
+            (source / PAGE_NAME).write_text(original, encoding="utf-8")
             (source / COPY_NAME).write_text(edited, encoding="utf-8")
             ingest_path(source, data)
 
-            print(f"{PAGE.name} and an edited copy with {len(EDITS)} small rewordings")
+            print(f"{PAGE_NAME} and an edited copy with {swapped} words reworded")
             for strategy in STRATEGIES:
                 build_chunks(data, ChunkingConfig(strategy), embedder)
                 findings = build_index(data, strategy, embedder, embedder.model)

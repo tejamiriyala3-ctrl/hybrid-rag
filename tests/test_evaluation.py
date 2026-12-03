@@ -1,24 +1,18 @@
-"""Are answers located and hits counted correctly, and is the question file valid?"""
-
-from pathlib import Path
+"""Are answers located and hits counted correctly?"""
 
 import pytest
 
 from hybrid_rag.chunking.document import build_document
-from hybrid_rag.chunking.pipeline import load_documents
 from hybrid_rag.evaluation import (
     AnswerSpan,
     Question,
     first_hit_rank,
     is_hit,
-    load_questions,
     locate,
     summarise,
 )
-from hybrid_rag.ingestion import ingest_path
 from hybrid_rag.retrieval import Result
 
-ROOT = Path(__file__).resolve().parent.parent
 TEXT = "Intro line.\nRequests stop after\nfive seconds. The end. The end."
 
 
@@ -87,14 +81,3 @@ def test_a_rank_below_ten_counts_for_the_top_twenty_but_not_for_the_mrr():
     summary = summarise([1, 15])
     assert (summary["top 10"], summary["top 20"]) == (1, 2)
     assert summary["MRR"] == pytest.approx(0.5)
-
-
-def test_every_starter_answer_is_found_exactly_once_in_the_sample_documents(tmp_path):
-    ingest_path(ROOT / "sample_corpus" / "docs", tmp_path)
-    loaded = {d.source_file: d for d in load_documents(tmp_path)}
-    questions = load_questions(ROOT / "evaluation" / "starter_questions.jsonl")
-
-    assert len({q.id for q in questions}) == len(questions)
-    assert sum(q.expected is None for q in questions) == 7  # q11 to q17 have no answer in the documents
-    for question in questions:
-        assert len(locate(loaded, question)) == len(question.expected or ())
