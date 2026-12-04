@@ -22,3 +22,6 @@ __pycache__/
 # Private documents: never publish these
 *.pages
 /documents/
+
+# Quotes from your private notes: do not publish until you decide
+/evaluation/golden.jsonl

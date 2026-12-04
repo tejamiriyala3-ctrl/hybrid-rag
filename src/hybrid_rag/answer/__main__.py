@@ -7,7 +7,7 @@ from pathlib import Path
 from ..chunking import STRATEGIES
 from ..chunking.pipeline import load_documents
 from ..embeddings import CachedEmbedder, EmbeddingError, OpenRouterEmbedder, cache_path
-from ..evaluation import check_positions, load_questions, locate
+from ..evaluation import SPLITS, check_positions, held_out_notice, load_questions, locate, select
 from ..indexing import IndexingError, load_indexes
 from ..llm import ChatChain, ChatError, free_text_models
 from ..openrouter import make_clients
@@ -54,6 +54,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="try the starter questions (one free-model request each)",
     )
     parser.add_argument("--only", nargs="+", metavar="ID", help="with --check: only these question IDs")
+    parser.add_argument(
+        "--split", choices=(*SPLITS, "all"), default="dev",
+        help="with --check: dev (the default, for tuning), test (held out, run once at the end) or all",
+    )
     parser.add_argument(
         "--verify", action="store_true",
         help="ask a judge model whether each cited source supports its claim (one more request per answer)",
@@ -127,12 +131,16 @@ def main() -> int:
         rows = []
         questions = []
         if args.check:
-            questions = load_questions(args.questions)
+            questions = select(load_questions(args.questions), args.split)
             if args.only:
                 unknown = set(args.only) - {q.id for q in questions}
                 if unknown:
-                    raise ValueError(f"no such question: {', '.join(sorted(unknown))}")
+                    raise ValueError(
+                        f"no such question in the {args.split} split: {', '.join(sorted(unknown))}"
+                    )
                 questions = [q for q in questions if q.id in args.only]
+            if not questions:
+                raise ValueError(f"the question file has no '{args.split}' questions")
             documents = {d.source_file: d for d in load_documents(args.data_dir)}
             check_positions(indexes, documents, args.strategy)
             spans = {q.id: locate(documents, q) for q in questions}
@@ -142,6 +150,10 @@ def main() -> int:
         reranker = OpenRouterReranker()
         chat = ChatChain()
         threshold = args.min_confidence if args.min_confidence is not None else min_confidence()
+        if args.check:
+            # One embedding request for every question, so each answer finds its question saved
+            # (free embedding requests are limited per day, and each request counts).
+            embedder([q.question for q in questions])
 
         def ask(text: str):
             return answer_question(
@@ -181,6 +193,10 @@ def main() -> int:
         return 1
 
     if args.check:
+        print(f"questions: {len(questions)} ({args.split} split)")
+        if held_out_notice(args.split):
+            print(held_out_notice(args.split))
+        print()
         print_check(rows)
         print(f"minimum retrieval confidence for an answer: {threshold:.2f}")
         if stopped:

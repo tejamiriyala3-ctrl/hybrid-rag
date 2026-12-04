@@ -17,12 +17,42 @@ CUTOFFS = (1, 5, 10, 20)
 MRR_DEPTH = 10  # ranks below this count as a miss in the MRR
 
 
+CATEGORIES = ("lookup", "multi-hop", "no-answer", "ambiguous")
+SPLITS = ("dev", "test")
+
+Evidence = tuple[tuple[str, str], ...]  # (file, snippet) alternatives: any one of them is enough
+
+
 @dataclass(frozen=True)
 class Question:
     id: str
     question: str
-    # (file, snippet) pairs, any one of which answers it. None: the documents have no answer.
-    expected: tuple[tuple[str, str], ...] | None
+    # Every (file, snippet) pair in the evidence, flattened: finding any one of them counts as a
+    # hit for the plain ranking reports. None: the documents have no answer.
+    expected: Evidence | None
+    category: str = "lookup"  # one of CATEGORIES
+    golden_answer: str | None = None  # what a good answer says, written from the documents
+    key_points: tuple[str, ...] = ()  # the separate facts a correct answer must contain
+    split: str = "dev"  # "test" questions are held out: never tune on them
+    # Groups that are ALL required (a multi-hop question has one per document or section; an
+    # ambiguous one has one per reading). Inside a group, any one alternative is enough.
+    evidence: tuple[Evidence, ...] = ()
+    tags: tuple[str, ...] = ()  # for example "misspelt-source"
+
+
+def held_out_notice(split: str) -> str | None:
+    """The reminder printed whenever the test split is part of a run."""
+    if split in ("test", "all"):
+        return ("HELD-OUT test questions are included. Do not tune anything (prompts, weights, "
+                "threshold, chunking) on these results: run them once, at the end.")
+    return None
+
+
+def select(questions: list[Question], split: str) -> list[Question]:
+    """The questions of one split, or all of them."""
+    if split == "all":
+        return list(questions)
+    return [q for q in questions if q.split == split]
 
 
 @dataclass(frozen=True)
@@ -34,34 +64,63 @@ class AnswerSpan:
     end: int
 
 
+def _group(items: list[dict]) -> Evidence:
+    return tuple((a["source_file"], a["snippet"]) for a in items)
+
+
 def load_questions(path: Path) -> list[Question]:
-    return [
-        Question(
-            row["id"],
-            row["question"],
-            None if row["expected"] is None
-            else tuple((a["source_file"], a["snippet"]) for a in row["expected"]),
+    """Read a question file. The first form has `expected` only; the golden form adds the rest.
+
+    A row has either `expected` (one group of alternatives, or null for no answer) or
+    `evidence` (a list of groups that are all required).
+    """
+    questions = []
+    for row in read_jsonl(path):
+        if row.get("evidence"):
+            groups = tuple(_group(group) for group in row["evidence"])
+        elif row.get("expected"):
+            groups = (_group(row["expected"]),)
+        else:
+            groups = ()
+        category = row.get("category") or ("lookup" if groups else "no-answer")
+        split = row.get("split", "dev")
+        if category not in CATEGORIES:
+            raise ValueError(f"{row['id']}: category must be one of {', '.join(CATEGORIES)}, not '{category}'")
+        if split not in SPLITS:
+            raise ValueError(f"{row['id']}: split must be one of {', '.join(SPLITS)}, not '{split}'")
+        questions.append(
+            Question(
+                row["id"], row["question"],
+                tuple(item for group in groups for item in group) or None,
+                category, row.get("golden_answer"), tuple(row.get("key_points", ())), split,
+                groups, tuple(row.get("tags", ())),
+            )
         )
-        for row in read_jsonl(path)
-    ]
+    return questions
+
+
+def _find(documents: dict[str, Document], question: Question, source_file: str, snippet: str) -> AnswerSpan:
+    if source_file not in documents:
+        raise ValueError(f"{question.id}: the document '{source_file}' is not loaded")
+    # Any run of spaces or line breaks matches any other, as PDF text wraps lines.
+    pattern = r"\s+".join(re.escape(word) for word in snippet.split())
+    found = list(re.finditer(pattern, documents[source_file].text))
+    if len(found) != 1:
+        raise ValueError(
+            f"{question.id}: expected '{snippet}' exactly once in {source_file}, "
+            f"found it {len(found)} times"
+        )
+    return AnswerSpan(source_file, found[0].start(), found[0].end())
 
 
 def locate(documents: dict[str, Document], question: Question) -> list[AnswerSpan]:
     """The position of every accepted answer. Each snippet must occur exactly once."""
-    spans = []
-    for source_file, snippet in question.expected or ():
-        if source_file not in documents:
-            raise ValueError(f"{question.id}: the document '{source_file}' is not loaded")
-        # Any run of spaces or line breaks matches any other, as PDF text wraps lines.
-        pattern = r"\s+".join(re.escape(word) for word in snippet.split())
-        found = list(re.finditer(pattern, documents[source_file].text))
-        if len(found) != 1:
-            raise ValueError(
-                f"{question.id}: expected '{snippet}' exactly once in {source_file}, "
-                f"found it {len(found)} times"
-            )
-        spans.append(AnswerSpan(source_file, found[0].start(), found[0].end()))
-    return spans
+    return [_find(documents, question, f, s) for f, s in question.expected or ()]
+
+
+def locate_groups(documents: dict[str, Document], question: Question) -> list[list[AnswerSpan]]:
+    """The positions of each required group: a list of alternatives for every group."""
+    return [[_find(documents, question, f, s) for f, s in group] for group in question.evidence]
 
 
 def check_positions(indexes: Indexes, documents: dict[str, Document], strategy: str) -> None:

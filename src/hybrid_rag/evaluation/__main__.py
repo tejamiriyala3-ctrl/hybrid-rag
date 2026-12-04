@@ -19,7 +19,16 @@ from ..retrieval import (
     keyword_search,
     search_vector,
 )
-from .questions import check_positions, first_hit_rank, load_questions, locate, summarise
+from .questions import (
+    SPLITS,
+    check_positions,
+    first_hit_rank,
+    held_out_notice,
+    load_questions,
+    locate,
+    select,
+    summarise,
+)
 from .rerank_report import print_rerank_report
 
 QUESTIONS = Path("evaluation/golden.jsonl")
@@ -48,6 +57,10 @@ def main() -> int:
         help="also show what reranking changes (uses the API, costs about a cent)",
     )
     parser.add_argument("--questions", type=Path, default=QUESTIONS)
+    parser.add_argument(
+        "--split", choices=(*SPLITS, "all"), default="dev",
+        help="which questions: dev (the default, for tuning), test (held out, run once at the end) or all",
+    )
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
     args = parser.parse_args()
     searches = SEARCHES if args.search == "all" else (args.search,)
@@ -59,7 +72,9 @@ def main() -> int:
 
     try:
         check_weight(weight)
-        questions = load_questions(args.questions)
+        questions = select(load_questions(args.questions), args.split)
+        if not questions:
+            raise ValueError(f"the question file has no '{args.split}' questions")
         documents = {d.source_file: d for d in load_documents(args.data_dir)}
         spans = {q.id: locate(documents, q) for q in questions}
         indexes = {name: load_indexes(args.data_dir, name) for name in args.strategy}
@@ -84,6 +99,10 @@ def main() -> int:
     ranks: dict[tuple[str, str], list[int | None]] = {column: [] for column in columns}
     either = {name: 0 for name in indexes}
     searched = {}  # (question, strategy) -> dense and keyword results, for reranking
+    print(f"questions: {len(questions)} ({args.split} split)")
+    if held_out_notice(args.split):
+        print(held_out_notice(args.split))
+    print()
     if "hybrid" in searches:
         print(f"hybrid weights: dense {weight:g}, keyword {1 - weight:g}\n")
     print(f"Rank of the first chunk holding the answer ('-' means not in the top {CANDIDATES})\n")

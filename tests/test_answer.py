@@ -254,7 +254,7 @@ def test_the_check_can_be_limited_to_some_questions(data, questions, monkeypatch
     assert run(monkeypatch, "--check", "--only", "q1", "--data-dir", str(data), "--questions", str(questions)) == 0
     assert chat.requests == 1
     assert run(monkeypatch, "--check", "--only", "q9", "--data-dir", str(data), "--questions", str(questions)) == 1
-    assert "no such question: q9" in capsys.readouterr().err
+    assert "no such question in the dev split: q9" in capsys.readouterr().err
 
 
 def test_a_failure_partway_through_the_check_still_shows_the_finished_questions(
