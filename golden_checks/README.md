@@ -19,7 +19,7 @@ If a script says "permission denied", run `chmod +x golden_checks/*.sh` once.
 
 | Script | What it checks | Cost |
 |---|---|---|
-| `01_code_tests.sh` | **Normal test.** Do the code and its checks still work? Expect `385 passed`. | Free |
+| `01_code_tests.sh` | **Normal test.** Do the code and its checks still work? Expect `398 passed`. | Free |
 | `02_check_golden_file.sh` | **The question file is sound:** counts per kind and split, every evidence snippet found exactly once, every piece of evidence reachable by all three chunking strategies, pages covered. Then lists every dev question with its answer and evidence for review. | Free |
 | `03a_dev_retrieval.sh` | **Dev set, retrieval only.** For each chunking strategy, does dense, keyword and hybrid search put the evidence near the top? | Free (question embeddings are saved) |
 | `03b_dev_retrieval_rerank.sh` | **Dev set, retrieval plus reranking.** What does the reranker change, and how do the best scores of unanswerable questions compare with answerable ones (the refusal threshold)? | About 1 cent |
@@ -31,12 +31,15 @@ If a script says "permission denied", run `chmod +x golden_checks/*.sh` once.
 | `06b_metrics_dev_full.sh` | **Step 14, dev set, the full suite.** Correctness, faithfulness, citation accuracy and retrieval relevance per kind of question, saved in `evaluation/runs/` and compared with the previous dev run. | Between 70 and 150 free-model requests in all (14 were used for 3 answers in a first check); split with `--only` |
 | `06c_metrics_judge_test.sh` | **Step 14, the correctness judge test.** Six hand-made answers with a known right grade. Run it before trusting the correctness numbers. | 1 free-model request |
 | `07_metrics_test.sh` | **Step 14, test set (held out), the full suite.** The command asks you to type `test` first. | About 20 questions' worth (add `--retrieval-only` to make it free) |
+| `08a_strategy_retrieval_all.sh` | **Step 15, retrieval comparison.** Runs retrieval for fixed, structure and semantic chunking, then prints and saves the comparison report. | About a cent |
+| `08b_strategy_full_run.sh` | **Step 15, one strategy's full run** (usage: `./08b_strategy_full_run.sh fixed`). Saved for the report; the three can be run on different days. | 70 to 150 free-model requests per strategy |
+| `08c_strategy_report.sh` | **Step 15, the comparison report.** Reads only the saved results: no question is asked, no request made. | Free |
 
 Free-model requests: each OpenRouter key from a different account allows 50 a day, and the allowance
 resets at 05:30 IST. If it runs out, the finished questions are still printed. Use `--only`
 with question ids to split a big run across days.
 
-The four Step 14 commands, with what to look at in each, are in [STEP_14_COMMANDS.md](STEP_14_COMMANDS.md).
+The four Step 14 commands, with what to look at in each, are in [STEP_14_COMMANDS.md](STEP_14_COMMANDS.md). The Step 15 commands are in [STEP_15_COMMANDS.md](STEP_15_COMMANDS.md).
 
 ## Dev set and test set
 - **Dev (40 questions)** is the working set. Use scripts 03 and 04 every time you change

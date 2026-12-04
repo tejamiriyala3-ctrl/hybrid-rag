@@ -1100,3 +1100,59 @@ Questions with no answer in the documents get a **refusal check** instead (did t
 3. **Normal:** Faithfulness and citation accuracy are separate numbers. Give an example of a claim that is faithful but not citation-accurate, and say which failure is worse for a reader of the answer, and why.
 
 Status: not answered yet.
+
+
+## Step 15: Chunking strategy comparison
+
+Plan item: Phase 4, item 3 (run the same eval suite across the three chunking strategies and report which wins on which metrics)
+
+### Part A: Before building
+
+#### What we're building
+A report that puts fixed, structure-aware and semantic chunking side by side on the same questions with the same models, and says which one wins on which measure and by how much. It is built **only from saved results**: it asks no question and makes no request, so producing it is free, and the expensive runs can be spread over several days.
+
+#### Why
+- Earlier chunking comparisons were on retrieval alone. Step 14 gives answer-level numbers (correctness, faithfulness, citation accuracy), and chunk size changes what the answer model reads, so the best retrieval score is not necessarily the best answer.
+- It decides which strategy is the default and gives concrete numbers for the case study.
+
+#### How it works
+- Each strategy is run on its own with `python -m hybrid_rag.metrics --strategy <name>`, which saves a run. The report command (`python -m hybrid_rag.metrics.compare`) reads the saved runs. For each strategy it takes the latest saved result of every question (so a strategy can be run in parts, on different days, with `--only`) and compares only the questions that all strategies were scored on.
+- **The decision rule was written before any numbers were looked at:** compare each pair on correctness, then faithfulness, then retrieval relevance (relevance then MRR for retrieval-only comparisons). The first metric where one strategy is ahead by a bootstrap range that excludes zero decides that pair. The strategy that wins the most pairs wins. If nothing separates the leaders, the one that shows the answer model the least text wins, and the report says plainly that it was a tie broken by cost and not a quality win.
+- **Noise is shown, not hidden:** per-question wins, ties and losses and a 95 percent bootstrap range on every difference (a fixed seed, so the same runs always give the same report).
+- **Warnings:** different models answering or judging under different strategies (the free chain falls back to another model when one is busy), different settings between runs (weights, threshold, reranker, embedding model), and answers the judge could not grade.
+- **Report contents:** chunk statistics (count, mean, median, longest), results for all answerable questions and for each kind, the no-answer questions, the pairwise differences, the verdict and the cautions. It is saved in `evaluation/reports/` and holds only numbers and question ids.
+- **The test split** is not used to choose. The report command asks for the word "test" before it will show test results, and the plan is to run the test set once, for the chosen strategy only.
+
+#### Decisions (4 December 2026, all the recommended ones)
+1. Noise shown with wins, ties and losses plus a bootstrap range. 2. The decision rule above, fixed in advance. 3. Retrieval-only for all three (free), then full runs over several days. 4. Models listed per strategy with a warning if they differ (no model is pinned). 5. Decide on dev; test once, for the chosen strategy. 6. The default strategy is changed only after you have seen the report. 7. The report file contains numbers only.
+You also asked that the report command work entirely from saved results, so that it stays free and the evaluations can be spread over several days. It does, and a test blocks all network access while it runs.
+
+### What was built
+- `src/hybrid_rag/metrics/compare.py` (the report command) and a new field on every run result, the characters of chunk text shown to the answer model.
+- `golden_checks/08a`, `08b`, `08c` and `STEP_15_COMMANDS.md`.
+- **Tests:** 398 pass (13 new in `tests/test_compare.py`).
+
+### First results (4 December 2026; retrieval only, dev split; the full runs of fixed and semantic have not been done)
+| strategy | chunks | mean characters | evidence found | all found | MRR | characters shown to the model |
+|---|---|---|---|---|---|---|
+| fixed | 173 | 796 | 0.97 | 0.94 | 0.86 | 3982 |
+| structure | 219 | 571 | 0.90 | 0.85 | 0.82 | 3154 |
+| semantic | 208 | 579 | 0.93 | 0.91 | 0.82 | 3119 |
+
+- Fixed looks best, but the report says the differences are **within noise**: for example fixed against structure on evidence found is +0.069 with a range of 0.000 to +0.157, and 3 questions won, 31 tied, 0 lost. No pair is clearly separated, so by the rule the cheapest strategy (semantic, 3119 characters) wins **as a tie broken by cost**, which is not a quality win.
+- **The warning to keep in mind:** fixed chunks are about 40 percent longer, so the model sees about 800 more characters. A hit is judged by position and larger chunks are easier to hit, which flatters fixed. The characters-shown column is there for that reason.
+- All six no-answer questions would be refused under every strategy.
+- **The decision waits for the full runs.** Correctness, faithfulness and citation accuracy have not been measured per strategy yet (only structure has a small live run of 4 questions).
+
+### Limits to know
+- 34 answerable dev questions are too few to separate strategies that differ by a few points. A tie means the questions could not tell them apart, not that they are the same.
+- Runs of different strategies may use different answer or judge models on different days. The report warns, but cannot remove that effect.
+- The comparison covers one corpus (two sets of machine-learning notes), one chunk size (800 with an overlap of 100) and one retrieval setting.
+
+### Part B: After building (interview questions)
+
+1. **Scenario:** The report shows fixed chunking with correctness 0.78 against semantic 0.74, a range of -0.06 to +0.14 and wins, ties and losses of 5, 20 and 4. A teammate wants to make fixed the default today. What do you tell them, and what would you do to get a real answer?
+2. **Scenario:** Fixed and semantic are tied on every quality measure, but fixed shows the answer model about 4,000 characters per question and semantic about 3,100, so the rule picks semantic. Give two reasons that is sensible and one reason it could still be the wrong choice.
+3. **Normal:** Why is the comparison command built to read saved results instead of running the questions itself, and what can go wrong when the saved results for the three strategies were made on different days?
+
+Status: not answered yet.

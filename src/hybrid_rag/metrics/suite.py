@@ -49,6 +49,7 @@ class QuestionResult:
     error: str | None = None  # why an answer could not be graded
     answer_model: str = ""
     judge_model: str = ""
+    context_chars: int | None = None  # characters of chunk text shown to the answer model (None: unknown)
     details: dict = field(default_factory=dict)  # per-claim and per-point grades, for reading the run
 
     @property
@@ -109,6 +110,7 @@ def build_result(
         question.id, question.category, question.split, answerable, refused, refusal, best,
         found, len(groups), first,
         answer_model=answer.reply.model if answer and answer.reply else "",
+        context_chars=sum(len(s.chunk["text"]) for s in sources),
     )
     if answer is None:
         return result
