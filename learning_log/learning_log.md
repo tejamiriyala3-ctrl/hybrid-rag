@@ -1156,3 +1156,64 @@ You also asked that the report command work entirely from saved results, so that
 3. **Normal:** Why is the comparison command built to read saved results instead of running the questions itself, and what can go wrong when the saved results for the three strategies were made on different days?
 
 Status: not answered yet.
+
+
+## Step 16: The web service (FastAPI)
+
+Plan item: Phase 5, item 1 (a FastAPI service with POST /v1/ask, GET /v1/documents, POST /v1/ingest and OpenAPI documentation)
+
+### Part A: Before building
+
+#### What we're building
+The question-answering pipeline as a web service. Other programs, and the dashboard in Step 17, ask questions over HTTP instead of typing commands.
+
+| Endpoint | What it does |
+|---|---|
+| `POST /v1/ask` | Takes a question and returns the answer, the numbered citations with each chunk's text and relevance, the claim-by-claim check, the confidence by part, the models used and what the request cost. A refusal is a normal reply with `answered: false`, the closest passages and where to look. |
+| `GET /v1/documents` | Lists loaded documents, with the chunks each strategy's index holds for them and the strategies that are missing them. |
+| `POST /v1/ingest` | Takes an uploaded file, chunks it, embeds only what the cache lacks and adds it to the index. |
+| `GET /v1/health` | Reports whether the index is ready and which models and how many keys are set. |
+
+Interactive documentation is at `/docs` and `/redoc`, and the OpenAPI document is saved in `docs/openapi.json`.
+
+#### Why
+The dashboard (Step 17) and Docker (Step 18) both need a service to talk to. It is also the first time the project can be used by someone who does not type commands.
+
+#### Decisions (4 December 2026, all the recommended ones)
+1. A question uses one answer request plus one judge request by default (the full confidence breakdown); `verify: false` skips the judge. **Measured on a real question: about 4 free requests and 44 seconds**, because models are skipped and keys switched, so plan on more than two.
+2. `search` is `hybrid` or `dense`, and `strategy` is fixed, structure or semantic (default structure), so the dashboard's side-by-side toggle needs no extra backend work.
+3. Ingest is synchronous, for the fixed or structure strategy only (semantic chunking embeds every sentence, far too many free requests for an upload), up to 20 MB, for the file types the loader reads.
+4. While a document is being added, questions are turned away with a clear 503 and a Retry-After header, and only one ingest runs at a time.
+5. An optional `API_TOKEN` is required for `/v1/ingest`, and each client is limited to 20 questions a minute (`API_RATE_LIMIT_PER_MINUTE`), because every question spends free-model requests. When every key has used its free requests, `/v1/ask` returns a 503 that says when to retry (the reset, 05:30 IST) and still carries the closest passages; other temporary failures stay a normal refusal.
+6. Every error has one JSON shape: `{"error": {"code", "message", "detail"}}`.
+7. Run it with `python -m hybrid_rag.api`.
+
+### What was built
+- **`src/hybrid_rag/api/`**: `service.py` (everything the service does, with no web code, so it is tested directly), `app.py` (the routes, errors, token and rate limit), `models.py` (the request and response shapes, which also make the OpenAPI document) and the run command.
+- **The models start lazily.** The service starts even with a missing key and says so in `/v1/health` and in a 503, instead of crashing.
+- **A failed ingest changes nothing.** Before touching anything the service copies what an ingest may change (the stored originals, the records and the chunk file). If the embedding service fails halfway (for example the free requests run out), everything is put back and questions keep working. The index itself is only touched after all new chunks have been embedded.
+- **Same file twice changes nothing; a changed file with the same name replaces the old version** (and its old chunks leave the index).
+- **A stale index is reported.** Documents added to one strategy are not in the others. `/v1/documents` shows which strategies are missing each document, and `/v1/ask` warns when the strategy it searched lacks a loaded document.
+- **The embedding cache became thread-safe**, because a web server answers from several threads.
+- **Tests:** 429 pass (31 new, all with pretend models and no network). Empty settings (as in `.env.example`) mean the defaults, and a bad number gives a clear error. The judge runs after the index is released, and an ingest waits up to two minutes for a running question.
+- **New files for running it:** `golden_checks/09a`, `09b`, `09c`, `STEP_16_COMMANDS.md`, settings in `.env.example`, and the dependencies in `pyproject.toml` (fastapi, uvicorn, python-multipart, and httpx for the tests).
+
+### First results (4 December 2026, on your real notes)
+- `GET /v1/health` and `GET /v1/documents` answer instantly: both PDFs are listed (91 and 38 pages) with 130 and 43 fixed, 164 and 55 structure, and 156 and 52 semantic chunks.
+- `POST /v1/ask` on a spam-filter question was answered in 44 seconds with five cited sources from your notes, four claims verified and one without a citation, confidence 0.83 (retrieval 0.77, coverage 0.80, completeness 1.00) and 4 free-model requests. The question about transformers was refused in under a second, with no free request.
+- Uploading was tested with pretend models only, so your real data was not changed. **Every real upload (including "Try it out" on `/docs`) permanently changes the `data/` folder that the golden set and the Step 13 to 15 numbers depend on.** Try uploads with `--data-dir` pointed at a copy.
+
+### Limits to know
+- Free models are slow and limited: a question can take tens of seconds and uses several of the 50 free requests a day per key. The rate limit protects the service from being swamped, not the daily free allowance.
+- While a document is added, questions get a 503. That is simple and safe, but it is not a busy service's design.
+- Adding a document updates one strategy only. The other strategies' indexes are rebuilt with the commands from earlier steps.
+- Uploaded files are not scanned. The token and the size limit are the only protection, so do not expose `/v1/ingest` publicly without a token.
+- No login for questions: anyone who can reach the service can spend the free requests.
+
+### Part B: After building (interview questions)
+
+1. **Scenario:** Two users ask a question while a third uploads a new PDF at the same moment. What does each of them get, and why does the service turn the questions away instead of letting them run?
+2. **Scenario:** A script sends 100 questions in one minute to your public demo. What stops it, what does that protect, and what does it not protect?
+3. **Normal:** Why is "the documents do not hold the answer" returned as a normal 200 reply with `answered: false`, instead of an error status?
+
+Status: not answered yet.

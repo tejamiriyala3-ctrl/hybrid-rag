@@ -11,6 +11,7 @@ import hashlib
 import os
 import re
 import sqlite3
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -177,7 +178,9 @@ class CachedEmbedder:
         self.sent = 0  # texts sent to the service in this run
         self.reused = 0  # texts answered from the saved copy in this run
         path.parent.mkdir(parents=True, exist_ok=True)
-        self.database = sqlite3.connect(path)
+        # A web service answers from several threads: one connection, used one thread at a time.
+        self.database = sqlite3.connect(path, check_same_thread=False)
+        self._lock = threading.RLock()
         self.database.execute(
             "CREATE TABLE IF NOT EXISTS vectors "
             "(model TEXT, hash TEXT, vector BLOB, PRIMARY KEY (model, hash))"
@@ -185,6 +188,10 @@ class CachedEmbedder:
         self.database.commit()
 
     def __call__(self, texts: list[str]) -> list[list[float]]:
+        with self._lock:
+            return self._embed_all(texts)
+
+    def _embed_all(self, texts: list[str]) -> list[list[float]]:
         keys = [hashlib.sha256(text.encode("utf-8")).hexdigest() for text in texts]
         found = self._saved(set(keys))
         self.reused += sum(key in found for key in keys)

@@ -19,7 +19,7 @@ If a script says "permission denied", run `chmod +x golden_checks/*.sh` once.
 
 | Script | What it checks | Cost |
 |---|---|---|
-| `01_code_tests.sh` | **Normal test.** Do the code and its checks still work? Expect `398 passed`. | Free |
+| `01_code_tests.sh` | **Normal test.** Do the code and its checks still work? Expect `429 passed`. | Free |
 | `02_check_golden_file.sh` | **The question file is sound:** counts per kind and split, every evidence snippet found exactly once, every piece of evidence reachable by all three chunking strategies, pages covered. Then lists every dev question with its answer and evidence for review. | Free |
 | `03a_dev_retrieval.sh` | **Dev set, retrieval only.** For each chunking strategy, does dense, keyword and hybrid search put the evidence near the top? | Free (question embeddings are saved) |
 | `03b_dev_retrieval_rerank.sh` | **Dev set, retrieval plus reranking.** What does the reranker change, and how do the best scores of unanswerable questions compare with answerable ones (the refusal threshold)? | About 1 cent |
@@ -34,12 +34,15 @@ If a script says "permission denied", run `chmod +x golden_checks/*.sh` once.
 | `08a_strategy_retrieval_all.sh` | **Step 15, retrieval comparison.** Runs retrieval for fixed, structure and semantic chunking, then prints and saves the comparison report. | About a cent |
 | `08b_strategy_full_run.sh` | **Step 15, one strategy's full run** (usage: `./08b_strategy_full_run.sh fixed`). Saved for the report; the three can be run on different days. | 70 to 150 free-model requests per strategy |
 | `08c_strategy_report.sh` | **Step 15, the comparison report.** Reads only the saved results: no question is asked, no request made. | Free |
+| `09a_api_start.sh` | **Step 16, start the web service** on http://127.0.0.1:8000 (interactive docs at `/docs`). | Free until you ask a question |
+| `09b_api_try.sh` | **Step 16, try the running service:** health, documents and one question. | About 4 free-model requests |
+| `09c_api_tests.sh` | **Step 16, the service's own tests.** Pretend models, no network. Expect `31 passed`. | Free |
 
 Free-model requests: each OpenRouter key from a different account allows 50 a day, and the allowance
 resets at 05:30 IST. If it runs out, the finished questions are still printed. Use `--only`
 with question ids to split a big run across days.
 
-The four Step 14 commands, with what to look at in each, are in [STEP_14_COMMANDS.md](STEP_14_COMMANDS.md). The Step 15 commands are in [STEP_15_COMMANDS.md](STEP_15_COMMANDS.md).
+The four Step 14 commands, with what to look at in each, are in [STEP_14_COMMANDS.md](STEP_14_COMMANDS.md). The Step 15 commands are in [STEP_15_COMMANDS.md](STEP_15_COMMANDS.md) and the Step 16 (web service) commands in [STEP_16_COMMANDS.md](STEP_16_COMMANDS.md).
 
 ## Dev set and test set
 - **Dev (40 questions)** is the working set. Use scripts 03 and 04 every time you change

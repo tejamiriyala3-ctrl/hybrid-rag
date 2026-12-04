@@ -1,0 +1,1303 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Hybrid RAG API",
+    "description": "\nAsk questions of a set of documents and get an answer written only from them, with numbered\ncitations, a check that each citation supports its claim, and a confidence score broken down by part.\n\n* **Hybrid search**: meaning-based (dense) and keyword (BM25) search merged by Reciprocal Rank Fusion,\n  reranked, and the best five chunks shown to the answer model.\n* **No guessing**: when the closest chunk is not relevant enough, or the model says the documents do\n  not hold the answer, the reply is a refusal that lists what was found and where to look. It is a\n  normal 200 reply with `answered: false`, not an error.\n* **Free models**: answers and judging use free OpenRouter models, which allow a limited number of\n  requests a day. Each question uses a few of them.\n",
+    "license": {
+      "name": "MIT",
+      "identifier": "MIT"
+    },
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/v1/ask": {
+      "post": {
+        "tags": [
+          "questions"
+        ],
+        "summary": "Ask a question",
+        "description": "Answer from the documents with numbered citations, or refuse and show what was found.\n\nThe reply holds the answer, the retrieved chunks best first (`sources`, with the cited ones marked),\nthe claim-by-claim check (`verification`), the confidence score by part, the models used and what\nthe request cost. `verify: false` skips the judge (one request fewer) and leaves the coverage and\ncompleteness parts of the confidence unknown.",
+        "operationId": "ask_v1_ask_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AskResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "An index is not built, is being updated, or a service it needs is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many questions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/documents": {
+      "get": {
+        "tags": [
+          "documents"
+        ],
+        "summary": "List documents",
+        "description": "Every loaded document, how many chunks each strategy's index holds for it, and which\nstrategies are missing it.",
+        "operationId": "documents_v1_documents_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/ingest": {
+      "post": {
+        "tags": [
+          "documents"
+        ],
+        "summary": "Add a document",
+        "description": "Load the file, chunk it, embed only the chunks not embedded before and add them to the index.\n\nQuestions are turned away (503, with Retry-After) while this runs. If anything fails, the data is put\nback as it was. Uploading the same file again changes nothing; uploading a changed file with the same\nname replaces the old version. Semantic chunking is not offered here because it uses far too many\nfree embedding requests.",
+        "operationId": "ingest_v1_ingest_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_ingest_v1_ingest_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "An index is not built, is being updated, or a service it needs is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Content Too Large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported Media Type",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/v1/health": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Is the service ready",
+        "description": "Whether the default index is built, the models in use and how many keys are configured.",
+        "operationId": "health_v1_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AskRequest": {
+        "properties": {
+          "question": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Question",
+            "description": "The question, in plain words."
+          },
+          "strategy": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "structure",
+              "semantic"
+            ],
+            "title": "Strategy",
+            "description": "Which chunking strategy's index to search.",
+            "default": "structure"
+          },
+          "search": {
+            "type": "string",
+            "enum": [
+              "hybrid",
+              "dense"
+            ],
+            "title": "Search",
+            "description": "hybrid merges meaning-based and keyword search (0.7 / 0.3); dense uses meaning-based search only.",
+            "default": "hybrid"
+          },
+          "verify": {
+            "type": "boolean",
+            "title": "Verify",
+            "description": "Ask a judge model whether each cited chunk supports its claim and whether the question was fully answered, which gives the full confidence breakdown. This costs one more free-model request; with false only the retrieval part of the confidence is known.",
+            "default": true
+          },
+          "min_confidence": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Confidence",
+            "description": "No answer is written when the best chunk's relevance score is below this. Default: the server's setting (0.38 unless changed)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "question"
+        ],
+        "title": "AskRequest",
+        "examples": [
+          {
+            "question": "What are the three building blocks of a learning algorithm?",
+            "search": "hybrid",
+            "strategy": "structure",
+            "verify": true
+          }
+        ]
+      },
+      "AskResponse": {
+        "properties": {
+          "question": {
+            "type": "string",
+            "title": "Question"
+          },
+          "answered": {
+            "type": "boolean",
+            "title": "Answered",
+            "description": "False when no answer was written; see refusal."
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RefusalOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceOut"
+            },
+            "type": "array",
+            "title": "Sources",
+            "description": "The chunks retrieved, best first, whether or not an answer was written."
+          },
+          "cited": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Cited"
+          },
+          "invalid_citations": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Invalid Citations",
+            "description": "Cited numbers that match no source."
+          },
+          "verification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VerificationOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "confidence": {
+            "$ref": "#/components/schemas/ConfidenceOut"
+          },
+          "models": {
+            "$ref": "#/components/schemas/ModelsOut"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/UsageOut"
+          },
+          "strategy": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "structure",
+              "semantic"
+            ],
+            "title": "Strategy"
+          },
+          "search": {
+            "type": "string",
+            "enum": [
+              "hybrid",
+              "dense"
+            ],
+            "title": "Search"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
+          "elapsed_seconds": {
+            "type": "number",
+            "title": "Elapsed Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "question",
+          "answered",
+          "sources",
+          "cited",
+          "invalid_citations",
+          "confidence",
+          "models",
+          "usage",
+          "strategy",
+          "search",
+          "warnings",
+          "elapsed_seconds"
+        ],
+        "title": "AskResponse"
+      },
+      "Body_ingest_v1_ingest_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "description": "A PDF, Markdown, HTML or text file (up to 20 MB)."
+          },
+          "strategy": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "structure",
+              "semantic"
+            ],
+            "title": "Strategy",
+            "description": "Chunking strategy to add it to: fixed or structure.",
+            "default": "structure"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_ingest_v1_ingest_post"
+      },
+      "ClaimOut": {
+        "properties": {
+          "claim": {
+            "type": "string",
+            "title": "Claim"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "warning",
+              "unsupported",
+              "uncited",
+              "unjudged"
+            ],
+            "title": "Status"
+          },
+          "cited": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Cited"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/ClaimSourceOut"
+            },
+            "type": "array",
+            "title": "Sources"
+          }
+        },
+        "type": "object",
+        "required": [
+          "claim",
+          "status",
+          "cited",
+          "sources"
+        ],
+        "title": "ClaimOut"
+      },
+      "ClaimSourceOut": {
+        "properties": {
+          "source": {
+            "type": "integer",
+            "title": "Source"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "supported",
+                  "partial",
+                  "unsupported"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verdict"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "source"
+        ],
+        "title": "ClaimSourceOut"
+      },
+      "ConfidenceOut": {
+        "properties": {
+          "total": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total",
+            "description": "Weighted average of the known parts; None if it declined."
+          },
+          "retrieval": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retrieval",
+            "description": "The best chunk's relevance score."
+          },
+          "coverage": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Coverage",
+            "description": "Share of claims a cited chunk supports."
+          },
+          "completeness": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completeness",
+            "description": "Share of what the question asks that is addressed."
+          },
+          "weakest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weakest"
+          },
+          "incomplete": {
+            "type": "boolean",
+            "title": "Incomplete",
+            "description": "A part was unknown and left out of the total."
+          },
+          "details": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Details"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Notes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "incomplete",
+          "details",
+          "notes"
+        ],
+        "title": "ConfidenceOut"
+      },
+      "DocumentHintOut": {
+        "properties": {
+          "source_file": {
+            "type": "string",
+            "title": "Source File"
+          },
+          "relevance": {
+            "type": "number",
+            "title": "Relevance"
+          },
+          "headings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Headings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source_file",
+          "relevance",
+          "headings"
+        ],
+        "title": "DocumentHintOut"
+      },
+      "DocumentOut": {
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "title": "Doc Id"
+          },
+          "source_file": {
+            "type": "string",
+            "title": "Source File"
+          },
+          "records": {
+            "type": "integer",
+            "title": "Records",
+            "description": "Pages for a PDF, sections for other files."
+          },
+          "pages": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pages"
+          },
+          "characters": {
+            "type": "integer",
+            "title": "Characters"
+          },
+          "added": {
+            "type": "string",
+            "title": "Added",
+            "description": "When it was loaded (ISO time)."
+          },
+          "chunks": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Chunks",
+            "description": "Indexed chunks per chunking strategy."
+          },
+          "missing_from": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing From",
+            "description": "Strategies that have an index but not this document."
+          }
+        },
+        "type": "object",
+        "required": [
+          "doc_id",
+          "source_file",
+          "records",
+          "characters",
+          "added",
+          "chunks",
+          "missing_from"
+        ],
+        "title": "DocumentOut"
+      },
+      "DocumentsResponse": {
+        "properties": {
+          "documents": {
+            "items": {
+              "$ref": "#/components/schemas/DocumentOut"
+            },
+            "type": "array",
+            "title": "Documents"
+          },
+          "strategies": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/StrategyOut"
+            },
+            "type": "object",
+            "title": "Strategies"
+          }
+        },
+        "type": "object",
+        "required": [
+          "documents",
+          "strategies"
+        ],
+        "title": "DocumentsResponse"
+      },
+      "ErrorDetail": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "detail": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ErrorDetail"
+      },
+      "ErrorResponse": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorDetail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "title": "ErrorResponse"
+      },
+      "HealthResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "degraded"
+            ],
+            "title": "Status"
+          },
+          "ready": {
+            "type": "boolean",
+            "title": "Ready",
+            "description": "The default strategy's index is built."
+          },
+          "strategies": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/StrategyOut"
+            },
+            "type": "object",
+            "title": "Strategies"
+          },
+          "embedding_model": {
+            "type": "string",
+            "title": "Embedding Model"
+          },
+          "rerank_model": {
+            "type": "string",
+            "title": "Rerank Model"
+          },
+          "answer_models": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Answer Models"
+          },
+          "api_keys": {
+            "type": "integer",
+            "title": "Api Keys",
+            "description": "OpenRouter keys found in the settings."
+          },
+          "ingest_needs_token": {
+            "type": "boolean",
+            "title": "Ingest Needs Token"
+          },
+          "rate_limit_per_minute": {
+            "type": "integer",
+            "title": "Rate Limit Per Minute"
+          },
+          "free_requests_since_start": {
+            "type": "integer",
+            "title": "Free Requests Since Start"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "ready",
+          "strategies",
+          "embedding_model",
+          "rerank_model",
+          "answer_models",
+          "api_keys",
+          "ingest_needs_token",
+          "rate_limit_per_minute",
+          "free_requests_since_start"
+        ],
+        "title": "HealthResponse"
+      },
+      "IngestResponse": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "title": "File"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "loaded",
+              "duplicate"
+            ],
+            "title": "Status",
+            "description": "duplicate: this exact file is already indexed."
+          },
+          "doc_id": {
+            "type": "string",
+            "title": "Doc Id"
+          },
+          "records": {
+            "type": "integer",
+            "title": "Records"
+          },
+          "replaced": {
+            "type": "integer",
+            "title": "Replaced",
+            "description": "Older versions of a file with this name that were removed."
+          },
+          "strategy": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "structure",
+              "semantic"
+            ],
+            "title": "Strategy"
+          },
+          "chunks_total": {
+            "type": "integer",
+            "title": "Chunks Total",
+            "description": "Chunks of all documents in this strategy."
+          },
+          "chunks_indexed": {
+            "type": "integer",
+            "title": "Chunks Indexed"
+          },
+          "duplicates_skipped": {
+            "type": "integer",
+            "title": "Duplicates Skipped"
+          },
+          "embeddings_sent": {
+            "type": "integer",
+            "title": "Embeddings Sent"
+          },
+          "embeddings_reused": {
+            "type": "integer",
+            "title": "Embeddings Reused"
+          },
+          "elapsed_seconds": {
+            "type": "number",
+            "title": "Elapsed Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "status",
+          "doc_id",
+          "records",
+          "replaced",
+          "strategy",
+          "chunks_total",
+          "chunks_indexed",
+          "duplicates_skipped",
+          "embeddings_sent",
+          "embeddings_reused",
+          "elapsed_seconds"
+        ],
+        "title": "IngestResponse"
+      },
+      "ModelsOut": {
+        "properties": {
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer",
+            "description": "The model that wrote the answer."
+          },
+          "judge": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge"
+          },
+          "skipped": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Skipped",
+            "description": "Models tried first and skipped, with the reason."
+          }
+        },
+        "type": "object",
+        "required": [
+          "skipped"
+        ],
+        "title": "ModelsOut"
+      },
+      "PartOut": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "description": "One thing the question asks for."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "addressed",
+              "partial",
+              "missing"
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text",
+          "status"
+        ],
+        "title": "PartOut"
+      },
+      "PassageOut": {
+        "properties": {
+          "source_file": {
+            "type": "string",
+            "title": "Source File"
+          },
+          "heading_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heading Path"
+          },
+          "page_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Number"
+          },
+          "relevance": {
+            "type": "number",
+            "title": "Relevance"
+          },
+          "excerpt": {
+            "type": "string",
+            "title": "Excerpt"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source_file",
+          "relevance",
+          "excerpt"
+        ],
+        "title": "PassageOut"
+      },
+      "RefusalOut": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "low_retrieval",
+              "model_declined",
+              "unavailable"
+            ],
+            "title": "Reason"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "relevance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Relevance",
+            "description": "The best chunk's relevance score."
+          },
+          "threshold": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Threshold"
+          },
+          "passages": {
+            "items": {
+              "$ref": "#/components/schemas/PassageOut"
+            },
+            "type": "array",
+            "title": "Passages",
+            "description": "The closest passages: what was found, not answers."
+          },
+          "missing_terms": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing Terms",
+            "description": "Words of the question that appear in none of those passages."
+          },
+          "documents": {
+            "items": {
+              "$ref": "#/components/schemas/DocumentHintOut"
+            },
+            "type": "array",
+            "title": "Documents",
+            "description": "Documents worth checking by hand."
+          }
+        },
+        "type": "object",
+        "required": [
+          "reason",
+          "detail",
+          "passages",
+          "missing_terms",
+          "documents"
+        ],
+        "title": "RefusalOut"
+      },
+      "SourceOut": {
+        "properties": {
+          "number": {
+            "type": "integer",
+            "title": "Number",
+            "description": "The citation number: [1] in the answer is this source."
+          },
+          "chunk_id": {
+            "type": "string",
+            "title": "Chunk Id"
+          },
+          "source_file": {
+            "type": "string",
+            "title": "Source File"
+          },
+          "heading_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heading Path"
+          },
+          "page_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Number"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "description": "The original text of the chunk."
+          },
+          "relevance": {
+            "type": "number",
+            "title": "Relevance",
+            "description": "The reranker's relevance score, 0 to 1."
+          },
+          "cited": {
+            "type": "boolean",
+            "title": "Cited",
+            "description": "Whether the answer cites this chunk."
+          }
+        },
+        "type": "object",
+        "required": [
+          "number",
+          "chunk_id",
+          "source_file",
+          "text",
+          "relevance",
+          "cited"
+        ],
+        "title": "SourceOut"
+      },
+      "StrategyOut": {
+        "properties": {
+          "indexed": {
+            "type": "boolean",
+            "title": "Indexed"
+          },
+          "chunks": {
+            "type": "integer",
+            "title": "Chunks"
+          },
+          "embedding_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedding Model"
+          }
+        },
+        "type": "object",
+        "required": [
+          "indexed",
+          "chunks"
+        ],
+        "title": "StrategyOut"
+      },
+      "UsageOut": {
+        "properties": {
+          "free_requests": {
+            "type": "integer",
+            "title": "Free Requests",
+            "description": "Free-model requests used (approximate when several questions run at once)."
+          },
+          "rerank_calls": {
+            "type": "integer",
+            "title": "Rerank Calls"
+          },
+          "rerank_cost_usd": {
+            "type": "number",
+            "title": "Rerank Cost Usd"
+          },
+          "embeddings_sent": {
+            "type": "integer",
+            "title": "Embeddings Sent",
+            "description": "Texts sent to the embedding service (the question, unless saved)."
+          },
+          "embeddings_reused": {
+            "type": "integer",
+            "title": "Embeddings Reused"
+          }
+        },
+        "type": "object",
+        "required": [
+          "free_requests",
+          "rerank_calls",
+          "rerank_cost_usd",
+          "embeddings_sent",
+          "embeddings_reused"
+        ],
+        "title": "UsageOut"
+      },
+      "VerificationOut": {
+        "properties": {
+          "judge_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge Model"
+          },
+          "claims": {
+            "items": {
+              "$ref": "#/components/schemas/ClaimOut"
+            },
+            "type": "array",
+            "title": "Claims"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Counts"
+          },
+          "parts": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PartOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parts"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "claims",
+          "counts"
+        ],
+        "title": "VerificationOut"
+      }
+    },
+    "securitySchemes": {
+      "APIKeyHeader": {
+        "type": "apiKey",
+        "description": "Required for /v1/ingest when the server has API_TOKEN set.",
+        "in": "header",
+        "name": "X-API-Key"
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "questions",
+      "description": "Ask a question of the indexed documents."
+    },
+    {
+      "name": "documents",
+      "description": "List and add documents."
+    },
+    {
+      "name": "system",
+      "description": "Is the service ready, and with what settings."
+    }
+  ]
+}
