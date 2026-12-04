@@ -48,6 +48,8 @@ COMPLETENESS_RULES = """Decide whether the answer addresses everything the quest
 - missing: not at all.
 Judge this from the question and the answer text only, not from the sources, and not on whether the answer is correct."""
 
+PAIR_RULES = _PAIR_RULES  # the Step 14 judge uses these rules word for word
+
 JUDGE_SYSTEM = _PAIR_RULES + """
 Reply with only a JSON list, one item for each pair, like:
 [{"pair": 1, "verdict": "supported", "reason": "one short sentence"}]
@@ -158,6 +160,13 @@ def split_claims(text: str, blocks: int) -> list[Claim]:
     return claims
 
 
+def format_pairs(pairs: list[tuple[str, str]]) -> str:
+    """Each claim next to the source it cites, numbered from 1 (the Step 14 judge uses it too)."""
+    return "\n\n".join(
+        f"Pair {number}\nClaim: {claim}\nSource:\n{source}" for number, (claim, source) in enumerate(pairs, 1)
+    )
+
+
 def build_judge_messages(
     pairs: list[tuple[str, str]], question: str | None = None, answer: str | None = None
 ) -> list[dict[str, str]]:
@@ -166,9 +175,7 @@ def build_judge_messages(
     With a question and the answer, the judge is also asked whether the answer
     addresses everything the question asks.
     """
-    body = "\n\n".join(
-        f"Pair {number}\nClaim: {claim}\nSource:\n{source}" for number, (claim, source) in enumerate(pairs, 1)
-    )
+    body = format_pairs(pairs)
     if question is None:
         return [{"role": "system", "content": JUDGE_SYSTEM}, {"role": "user", "content": body}]
     head = f"Question: {question}\n\nAnswer:\n{answer}\n\n"

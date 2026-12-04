@@ -25,3 +25,6 @@ __pycache__/
 
 # Quotes from your private notes: do not publish until you decide
 /evaluation/golden.jsonl
+
+# Runs of the metrics suite: judge reasons quote your private notes
+/evaluation/runs/

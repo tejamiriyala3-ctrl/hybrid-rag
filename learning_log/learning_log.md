@@ -1037,3 +1037,66 @@ Running the system over the set and computing the four metrics (Step 14), and co
 3. **Normal:** Why are the golden answers written from the documents instead of copied from what the system answered and kept when they looked right?
 
 Status: not answered yet.
+
+
+## Step 14: Automatic metrics
+
+Plan item: Phase 4, item 2 (answer correctness, faithfulness, retrieval relevance and citation accuracy, run on every pipeline change)
+
+### Part A: Before building
+
+#### What we're building
+One command, `python -m hybrid_rag.metrics`, that sends the golden questions through the whole pipeline, scores every answer on four measures, prints a report per kind of question, saves the run and compares it with the previous one.
+
+#### Why
+- Steps 10 to 12 told us whether an answer is supported by its own sources. They never told us whether the answer is **correct**, or whether a change made the system better or worse.
+- "Run the full suite on every pipeline change" only works if the suite is one command with saved numbers to compare.
+- Step 15 (comparing the chunking strategies) is this same report run once for each strategy.
+
+#### The four measures
+| Measure | Question it answers | How |
+|---|---|---|
+| Correctness | Does the answer state what the golden answer says? | A judge model marks each key point covered, partial or missing, and says whether the answer contradicts the golden answer. Score = share of key points covered (partial counts half); a contradiction scores 0. |
+| Faithfulness | Is every claim backed by the five chunks the answer model saw? | The same judge request grades each claim against all five chunks together. |
+| Citation accuracy | Does the chunk a claim cites support that claim? | The Step 10 pairs, with the same rules word for word. |
+| Retrieval relevance | Did the right chunks reach the answer model? | No judge. Each question's required evidence groups are looked for in the five final chunks: share found, "all found", and the rank of the first. |
+
+Questions with no answer in the documents get a **refusal check** instead (did the system decline?), and an answerable question that was refused scores 0 for correctness (a false refusal).
+
+#### Decisions (4 December 2026, all the recommended ones)
+1. The correctness grading is part of the existing judge request, so a question costs one answer request and one judge request in the best case.
+2. Faithfulness is judged against all five chunks, separately from citation accuracy, because a true claim that cites the wrong chunk is a citation error and not a hallucination.
+3. A multi-hop question needs every evidence group to score 1.0; ambiguous questions score the share of readings found, and their key points name the readings.
+4. Correctness is the share of key points covered, with a contradiction scoring 0.
+5. The judge is tested on 6 hand-made cases (one request).
+6. `--retrieval-only` (no answer or judge request) and `--only` make repeat runs cheap.
+7. Each run is compared with the previous run of the same split, mode and chunking strategy, on the questions both scored. The test split asks you to type "test" first.
+
+### What was built
+- **`src/hybrid_rag/metrics/`**: `judge.py` (the one combined judge request and the three per-answer scores), `suite.py` (per-question results and the summary), `report.py` (printing, saving and comparing), `judge_test.py` (the six-case correctness test) and the command.
+- **Unknown is never zero.** A grade the judge did not give, or a judge that failed, leaves that number out of every average and is counted in the report (separately for correctness, faithfulness and citation accuracy). A false refusal is the only case that scores 0, because it really is a wrong answer.
+- **Separate denominators.** Correctness is averaged over answerable questions only. No-answer questions are reported as refused or answered, so correct refusals do not inflate the headline number.
+- **Saved runs** go to `evaluation/runs/` (ignored by Git, because the judge's reasons quote your notes). A comparison only uses runs of the same split, mode and strategy and only the questions both runs scored, and says so when they differ or when the earlier run stopped early. If the free requests run out, the finished questions are still scored, saved and marked as stopped.
+- **The test split** needs the word "test" typed at a prompt inside the command itself, and a script with nobody to ask does not run it.
+- **`golden_checks/`** has new scripts 06a, 06b, 06c and 07 for these runs.
+- **Tests:** 385 pass (30 new).
+
+### First results (4 December 2026; the test split has not been run)
+- **Retrieval relevance, all 40 dev questions, structure chunking:** evidence found 0.90 on the 34 answerable ones (lookup 0.91, multi-hop 1.00, ambiguous 0.78), every required group found on 85 percent of them (ambiguous: only 50 percent), MRR 0.82. Two lookup questions (g05 and g25) have their evidence outside the five chunks. All six no-answer questions would be refused.
+- **The correctness judge, six hand-made cases:** right grade on 5. The sixth, an answer about zipping files given to a question about sparse storage, was called a contradiction instead of simply wrong; both score 0. No wrong, partial or contradicting answer was called correct.
+- **A live run on four dev questions** (g01, m02, a08, n02): the three answerable ones scored correctness 1.00 and faithfulness 1.00; citation accuracy was 1.00, 1.00 and 0.80; n02 was refused. Each of g01 and a08 had one claim with no citation.
+- **What a question costs.** The four-question run used 14 free-model requests for three answers, more than the two per answer I predicted, and I have not yet confirmed why. A one-question check showed 2 requests for the answer (no model skipped, so probably a switch away from a used-up key, which happens once per run) and 2 for the judge (a second judge model answered). Each run now saves which models were skipped for every answer and judge request, so the next real run shows where the requests go. Until then, plan a full dev run as somewhere between 70 and 150 requests, and use `--only` to split it.
+
+### Limits to know
+- Correctness is a model's opinion of the answer against key points that I wrote. The six-case test shows the judge is not wildly off; it does not show it is right on every case.
+- Faithfulness here is judged from the five chunks only. A claim true in the real world but absent from the chunks counts as unsupported, which is what we want.
+- 34 answerable questions give rough numbers (one question is about 3 points), and the comparison between runs can be noise.
+- The Step 11 confidence score is not yet tested against correctness. That is left for Step 15 or later.
+
+### Part B: After building (interview questions)
+
+1. **Scenario:** After a change, faithfulness rises from 0.93 to 0.96 on the dev set but correctness falls from 0.80 to 0.71. A colleague says to keep the change because faithfulness improved. What do you look at first in the report, and what could make both numbers move this way?
+2. **Scenario:** A full run stops after 21 of 34 dev questions because the free requests ran out. What is saved, what does the next run's comparison do with it, and why must the missing 13 not be treated as zeros?
+3. **Normal:** Faithfulness and citation accuracy are separate numbers. Give an example of a claim that is faithful but not citation-accurate, and say which failure is worse for a reader of the answer, and why.
+
+Status: not answered yet.
