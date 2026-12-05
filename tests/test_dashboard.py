@@ -9,7 +9,7 @@ from streamlit.testing.v1 import AppTest
 
 from hybrid_rag.dashboard import components as ui
 from hybrid_rag.dashboard.client import ApiClient, ApiProblem, Unreachable, Waking
-from hybrid_rag.dashboard.text import esc, inline_code, link_citations, shorten, where
+from hybrid_rag.dashboard.text import esc, inline_code, link_citations, shorten, topic_title, where
 
 APP = str(Path(__file__).resolve().parent.parent / "src" / "hybrid_rag" / "dashboard" / "app.py")
 
@@ -710,3 +710,45 @@ def test_the_comparison_can_be_off_by_default_and_the_timer_setting_is_safe(monk
     assert fake.searched == [] and "Because of noise" in markdown_text(app)  # the answer without the comparison
     monkeypatch.setenv("DASHBOARD_COMPARE_DEFAULT", "")
     assert page().run().toggle(key="compare_auto").value is True  # empty means the default, on
+
+
+# --- "what this demo knows" ---
+
+
+@pytest.mark.parametrize(("name", "title"), [
+    ("09-probability-basics.md", "Probability basics"),
+    ("01-learning-algorithms.md", "Learning algorithms"),
+    ("docs/guide_to_pools.html", "Guide to pools"),
+    ("notes.pdf", "Notes"),
+    ("2024.md", "2024"),
+    ("---.md", "---.md"),
+])
+def test_a_file_name_becomes_a_readable_topic(name, title):
+    assert topic_title(name) == title
+
+
+def documents_of(monkeypatch, names):
+    monkeypatch.setattr(ApiClient, "documents", lambda c: {"documents": [
+        {"source_file": n, "records": 3, "chunks": {}, "missing_from": []} for n in names]})
+
+
+def test_the_empty_page_lists_what_the_demo_knows(monkeypatch):
+    Fake(monkeypatch)
+    documents_of(monkeypatch, ["05-overfitting.md", "09-probability-basics.md", "x<b>.md"])
+    text = markdown_text(page().run())
+    assert "What this demo knows" in text and "Probability basics" in text and "Overfitting" in text
+    assert "X&lt;b&gt;" in text and "X<b>" not in text  # file names are escaped too
+
+
+def test_a_refusal_reminds_the_reader_what_the_documents_cover(monkeypatch):
+    Fake(monkeypatch, ask=reply(answered=False))
+    documents_of(monkeypatch, ["05-overfitting.md", "06-gradient-descent.md"])
+    text = markdown_text(type_and_ask(page().run(), "What is attention?"))
+    assert "The documents cover" in text and "Gradient descent" in text
+
+
+def test_the_topics_box_can_be_switched_off(monkeypatch):
+    monkeypatch.setenv("DASHBOARD_SHOW_TOPICS", "false")
+    Fake(monkeypatch)
+    documents_of(monkeypatch, ["05-overfitting.md"])
+    assert "What this demo knows" not in markdown_text(page().run())

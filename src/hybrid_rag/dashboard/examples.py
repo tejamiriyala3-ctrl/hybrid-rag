@@ -9,5 +9,6 @@ DEFAULT_EXAMPLES = (
     "What are the three building blocks of a learning algorithm?",
     "Why does overfitting happen?",
     "How does gradient descent update the weights?",
+    "Explain intersection and union with examples.",
     "What is the attention mechanism in a transformer?",
 )

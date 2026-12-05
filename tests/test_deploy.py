@@ -143,3 +143,23 @@ def test_the_sample_answers_the_examples_but_has_nothing_on_the_one_that_must_be
 def test_the_deployed_dashboard_is_set_to_be_light_on_a_fraction_of_a_cpu(blueprint):
     dashboard = variables(services(blueprint)["hybrid-rag-dashboard"])
     assert dashboard["DASHBOARD_TICK"]["value"] == "1" and dashboard["DASHBOARD_COMPARE_DEFAULT"]["value"] == "false"
+
+
+# --- the README is the front door: its link, its warning and its pictures ---
+
+
+def test_the_readme_has_the_live_link_the_first_load_warning_and_pictures_that_exist():
+    readme = (ROOT / "README.md").read_text()
+    assert "https://hybrid-rag-dashboard-" in readme and ".onrender.com" in readme
+    assert "First load takes about a minute" in readme
+    pictures = re.findall(r"\]\((docs/screenshots/[^)\s]+)\)", readme)
+    assert {"docs/screenshots/demo.gif", "docs/screenshots/dashboard-answer.png",
+            "docs/screenshots/dashboard-compare.png", "docs/screenshots/dashboard-refusal.png"} <= set(pictures)
+    for picture in set(pictures):
+        assert (ROOT / picture).is_file() and (ROOT / picture).stat().st_size > 10_000, picture
+
+
+def test_the_sample_covers_the_topics_the_readme_promises():
+    text = " ".join(p.read_text().lower() for p in CORPUS.glob("*.md"))
+    for topic in ("union", "intersection", "bayes", "likelihood", "derivative", "dot product", "backpropagation"):
+        assert topic in text, topic

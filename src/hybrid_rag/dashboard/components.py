@@ -240,6 +240,16 @@ def waiting(seconds: float, note: str) -> str:
     )
 
 
+def topics_card(titles: list[str], heading: str, note: str = "") -> str:
+    """The subjects the loaded documents cover, as chips."""
+    chips = "".join(pill(title, "info") for title in titles)
+    return (
+        f'<div class="card" style="--i:2;margin-top:1.2rem"><h4>{esc(heading)}</h4>'
+        f'<div class="chips">{chips}</div>'
+        f'{f"<div class=muted style=margin-top:.7rem;font-size:.82rem>{esc(note)}</div>" if note else ""}</div>'
+    )
+
+
 def waking(seconds: float) -> str:
     return (
         f'<div class="card wait"><h4>Waking up the service</h4><div class="t">{seconds:04.1f}s</div><div class="scan"></div>'

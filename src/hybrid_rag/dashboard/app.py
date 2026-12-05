@@ -14,7 +14,7 @@ from hybrid_rag.dashboard import components as ui
 from hybrid_rag.dashboard.examples import DEFAULT_EXAMPLES
 from hybrid_rag.dashboard.client import DEFAULT_URL, ApiClient, ApiProblem, Unreachable, Waking
 from hybrid_rag.dashboard.jobs import Job
-from hybrid_rag.dashboard.text import esc, link_citations, shorten
+from hybrid_rag.dashboard.text import esc, link_citations, shorten, topic_title
 from hybrid_rag.dashboard.theme import CSS
 
 STRATEGIES = ("structure", "fixed", "semantic")
@@ -132,6 +132,17 @@ def read_documents(client: ApiClient) -> dict:
         state.documents = client.documents()
         state.documents_at = time.monotonic()
     return state.documents
+
+
+def topic_titles(client: ApiClient) -> list[str]:
+    """What the loaded documents are about, for the 'what this demo knows' box. Empty when switched off."""
+    if not flag_setting("DASHBOARD_SHOW_TOPICS", True):
+        return []
+    try:
+        titles = [topic_title(d["source_file"]) for d in read_documents(client)["documents"]]
+    except (Unreachable, ApiProblem):
+        return []
+    return titles if 0 < len(titles) <= 40 else []
 
 
 def locked() -> bool:
@@ -301,6 +312,11 @@ entry = next((e for e in state.history if e["id"] == state.current), None)
 if entry is None:
     if online:
         st.markdown(ui.hero(HOW), unsafe_allow_html=True)
+        known = topic_titles(client)
+        if known:
+            st.markdown(ui.topics_card(known, "What this demo knows",
+                                       "Ask about any of these. A question outside them is refused, with the closest passages shown."),
+                        unsafe_allow_html=True)
     elif not shown_problem:
         st.markdown(problem_card(describe(Unreachable(health["offline"]))), unsafe_allow_html=True)
     st.stop()
@@ -336,6 +352,9 @@ with left:
             st.markdown(ui.warnings_card(["The answer cites no source, so it cannot be checked."]), unsafe_allow_html=True)
     else:
         st.markdown(ui.refusal_card(response["refusal"]), unsafe_allow_html=True)
+        known = topic_titles(client)
+        if known:
+            st.markdown(ui.topics_card(known, "The documents cover"), unsafe_allow_html=True)
     st.markdown(ui.footer_chips(response), unsafe_allow_html=True)
     st.markdown(ui.trace_strip(response), unsafe_allow_html=True)
 with right:

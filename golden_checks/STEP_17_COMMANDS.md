@@ -39,5 +39,5 @@ It opens http://localhost:8501 in your browser.
 ## Settings (all optional, in `.env`)
 `API_URL` (where the web service is) and `DASHBOARD_EXAMPLES` (your own example questions, separated by `;`).
 
-Screenshots of the dashboard (made with a demo service that uses pretend models and a short sample text,
-not your documents) are in `docs/screenshots/`.
+Screenshots and a short animation of the dashboard, captured from the real system answering from the public
+sample (not your notes), are in `docs/screenshots/`.

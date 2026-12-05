@@ -32,6 +32,14 @@ def link_citations(text: str, sources: int) -> str:
     return "".join(pieces)
 
 
+def topic_title(source_file: str) -> str:
+    """A readable topic from a file name: '09-probability-basics.md' becomes 'Probability basics'."""
+    name = re.sub(r"\.[A-Za-z0-9]+$", "", source_file.rsplit("/", 1)[-1])
+    name = re.sub(r"^\d+[-_. ]+", "", name)
+    name = re.sub(r"[-_]+", " ", name).strip()
+    return (name[:1].upper() + name[1:]) if name else source_file
+
+
 def esc(value: object) -> str:
     """Text that is safe inside HTML. Everything that comes from documents or models goes through this."""
     return html.escape("" if value is None else str(value), quote=True)

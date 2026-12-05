@@ -4,9 +4,21 @@ A retrieval-augmented question-answering system that answers only from your docu
 checks each claim against the passage it cites, and says "I don't know" when the documents do not hold the answer.
 It runs on free OpenRouter models.
 
-![The dashboard answering a question](docs/screenshots/dashboard-answer.png)
+## Live demo
 
-*The screenshots in `docs/screenshots/` come from a demo service with pretend models and a short sample text.*
+**https://hybrid-rag-dashboard-58c2.onrender.com**
+
+> **First load takes about a minute.** The demo runs on Render's free plan, which puts a service to sleep after 15 idle minutes and wakes it on the next visit. Please wait for the page: it continues by itself. The password is available on request.
+>
+> **No time to wait?** The animation and screenshots below were captured from the live system, answering from the public sample with real free models.
+
+![A tour of the dashboard: a question, the answer with citations, the comparison and a refusal](docs/screenshots/demo.gif)
+
+| An answer with citations, checks and confidence | Hybrid versus dense, before and after reranking | A refusal instead of a guess |
+|---|---|---|
+| [![answer](docs/screenshots/dashboard-answer.png)](docs/screenshots/dashboard-answer.png) | [![compare](docs/screenshots/dashboard-compare.png)](docs/screenshots/dashboard-compare.png) | [![refusal](docs/screenshots/dashboard-refusal.png)](docs/screenshots/dashboard-refusal.png) |
+
+**What the demo knows.** Twelve short documents written for this project: learning algorithms, bag of words, regression, support vector machines, overfitting, gradient descent, vectors and notation, derivatives and gradients, probability (sets, union and intersection), Bayes' rule, maximum likelihood and MAP, and neural networks. Try "Explain intersection and union with examples." or "Why does overfitting happen?". Ask about something outside them, such as "What is the attention mechanism in a transformer?", and the system refuses and shows the closest passages instead of making something up.
 
 ## How it works
 
