@@ -515,3 +515,56 @@ def test_search_rejects_bad_requests_like_ask_does(data):
 def test_search_counts_against_the_same_rate_limit(data):
     client, _, _ = make(data, rate_limit=1)
     assert search(client).status_code == 200 and search(client).status_code == 429
+
+
+# --- a public service: questions need the token too, and it refuses to run open ---
+
+
+def test_protected_questions_need_the_token_but_health_stays_open(data):
+    client, _, _ = make(data, api_token="secret", protect_questions=True)
+    for reply in (ask(client), search(client), client.get("/v1/documents")):
+        assert reply.status_code == 401 and reply.json()["error"]["code"] == "unauthorized"
+    wrong = {"X-API-Key": "nope"}
+    assert client.post("/v1/ask", json={"question": "x"}, headers=wrong).status_code == 401
+    good = {"X-API-Key": "secret"}
+    assert client.post("/v1/ask", json={"question": "What is the pool answer?"}, headers=good).status_code == 200
+    assert client.post("/v1/search", json={"question": "pool"}, headers=good).status_code == 200
+    assert client.get("/v1/documents", headers=good).status_code == 200
+    assert client.get("/v1/health").status_code == 200  # Render's checks and the dashboard's wake-up need it open
+
+
+def test_a_stranger_cannot_use_up_the_rate_limit_of_a_legitimate_client(data):
+    client, _, _ = make(data, api_token="secret", protect_questions=True, rate_limit=2)
+    for _ in range(5):
+        assert ask(client).status_code == 401  # turned away before the limit counts them
+    good = {"X-API-Key": "secret"}
+    assert client.post("/v1/ask", json={"question": "What is the pool answer?"}, headers=good).status_code == 200
+
+
+def test_the_service_refuses_to_start_public_without_a_token(data, monkeypatch):
+    service = Service(data, embedder=FakeEmbedder(), reranker=FakeReranker(), chat=FakeChat())
+    with pytest.raises(ValueError, match="API_TOKEN is not set"):
+        create_app(service, api_token="", rate_limit=0, protect_questions=True)
+    monkeypatch.setenv("RENDER", "true")  # Render sets this on its own services
+    with pytest.raises(ValueError, match="API_TOKEN is not set"):
+        create_app(service, api_token="", rate_limit=0)
+    assert create_app(service, api_token="secret", rate_limit=0).openapi()  # fine once a token is set
+
+
+def test_protection_is_read_from_the_settings_and_is_always_on_render(data, monkeypatch):
+    from hybrid_rag.api.app import protect_setting
+
+    assert protect_setting() is False
+    monkeypatch.setenv("API_PROTECT_QUESTIONS", "true")
+    assert protect_setting() is True
+    monkeypatch.setenv("API_PROTECT_QUESTIONS", "")
+    monkeypatch.setenv("RENDER", "true")
+    assert protect_setting() is True
+    service = Service(data, embedder=FakeEmbedder(), reranker=FakeReranker(), chat=FakeChat())
+    client = TestClient(create_app(service, api_token="secret", rate_limit=0))
+    assert ask(client).status_code == 401  # on Render the token is needed without any other setting
+
+
+def test_unprotected_local_use_is_unchanged(data):
+    client, _, _ = make(data, api_token="secret")  # a token only for uploads, as before
+    assert ask(client).status_code == 200 and client.get("/v1/documents").status_code == 200

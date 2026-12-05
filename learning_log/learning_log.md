@@ -1270,3 +1270,32 @@ It is the part reviewers see first, and it makes the earlier steps visible: refu
 3. **Normal:** Why does the dashboard reach the pipeline only through the web service instead of importing it directly?
 
 Status: not answered yet.
+
+
+## Deployment to Render (free plan): preparing the repository
+
+This is not a numbered step of the plan. You asked to put the application on Render's free plan, and Docker was left out. The work happens in stages: first the repository is prepared (this section), then you create the account and the services one step at a time.
+
+#### What Render's free plan means for this application
+Render's free web service has 0.1 CPU and 512 MB of memory, goes to sleep after 15 minutes without traffic (waking takes about a minute), and loses its local files on every restart ([Render's documentation](https://render.com/docs/faq)). The application keeps its index on disk and your notes are private, so:
+- **The deployment serves a public sample, not your notes.** The free plan cannot keep your notes (they are not in the repository and a restart would erase them), and a public link would let anyone read them. Your notes stay on your Mac.
+- **The index is committed to the repository** (`sample_data/`), because it cannot be built or kept on the server. The embeddings of the four example questions are committed too, so waking the service does not spend a free embedding request on them.
+- **Two separate services**, the API and the dashboard, because each needs about 200 MB and the free limit is 512 MB.
+
+#### What was prepared
+- **A public sample corpus** (`sample_corpus/`): six short documents written for this project (learning algorithms, bag of words, regression, SVMs, overfitting, gradient descent). It answers the dashboard's example questions and says nothing about transformers, so the refusal demo still works. Its indexes (fixed, structure, semantic) are in `sample_data/` (11 MB). The 0.38 refusal threshold works on it: the answerable examples score 0.80 to 0.89 and the transformer question scores 0.01.
+- **`render.yaml`**, the Blueprint: two free Python web services. Secrets are marked `sync: false`, so Render asks for them and they are never written in the file.
+- **`deploy/requirements.lock.txt`**: every package pinned to the exact version that was tested (115 of them, runtime only), and `.python-version` set to 3.13 because Render's default is newer than the version used here.
+- **The service refuses to run open.** On Render (or with `API_PROTECT_QUESTIONS` on) the questions, searches and document list need the token too, checked before the rate limit so a stranger cannot use up a real user's allowance, and the service will not start without `API_TOKEN`.
+- **A password for the dashboard.** Nothing is drawn and no request is made until it is right; on Render the page refuses to open without one. A wrong try makes the next wait longer.
+- **Waking up.** A sleeping service answers with a timeout or a plain 502, 503 or 504 from Render's proxy. The dashboard now recognises that, shows a "waking up" card and keeps trying for up to 150 seconds, instead of declaring the service offline. A refused connection (nothing running) is still reported at once.
+- **A README** for the repository.
+- **Tests:** 513 pass (32 new). They check the Blueprint (free plans, ports, secrets never in the file), the lock file, that the committed index matches the sample documents and the default embedding model, that the example questions are already embedded, and the password, token and wake-up behaviour.
+- **Checked on this Mac:** a clean environment built only from the lock file and `pip install --no-deps .` imports everything, passes `pip check`, and the API started from it (as Render would, with the Render setting on) turns away a question without the token and serves one with it. The password page was checked in a browser.
+
+#### Known limits of this deployment
+- Not tested on Render itself: Render runs Linux and this was checked on a Mac, so the first build may reveal a package that has no Linux version.
+- Every visitor reaches the API from the dashboard's single address, so the 20-questions-a-minute limit is one shared bucket.
+- A wrong-password delay is per browser session, so it slows a person down but does not stop a determined script. Use a long password.
+- The wake-up takes about a minute per service, and the first question after a sleep may take two minutes or more.
+- Uploads (`/v1/ingest`) are lost whenever the service restarts.

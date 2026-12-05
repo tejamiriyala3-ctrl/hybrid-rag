@@ -8,7 +8,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from hybrid_rag.dashboard import components as ui
-from hybrid_rag.dashboard.client import ApiClient, ApiProblem, Unreachable
+from hybrid_rag.dashboard.client import ApiClient, ApiProblem, Unreachable, Waking
 from hybrid_rag.dashboard.text import esc, inline_code, link_citations, shorten, where
 
 APP = str(Path(__file__).resolve().parent.parent / "src" / "hybrid_rag" / "dashboard" / "app.py")
@@ -173,8 +173,45 @@ def test_an_error_from_the_service_keeps_its_code_message_and_retry_time():
 
 def test_an_unreadable_error_reply_still_becomes_a_clear_problem():
     with pytest.raises(ApiProblem) as error:
-        client_with(lambda request: httpx.Response(502, text="Bad Gateway")).health()
-    assert error.value.status == 502 and error.value.code == "http_error"
+        client_with(lambda request: httpx.Response(500, text="Internal Server Error")).health()
+    assert error.value.status == 500 and error.value.code == "http_error"
+
+
+def test_the_hosts_own_502_503_504_pages_mean_the_service_is_waking_not_broken():
+    for status in (502, 503, 504):
+        with pytest.raises(Waking, match=str(status)):
+            client_with(lambda request, status=status: httpx.Response(status, text="no-server")).health()
+    # the service's own JSON 503 is a real error, not a sleeping service
+    own = httpx.Response(503, json={"error": {"code": "index_not_ready", "message": "x", "detail": None}})
+    with pytest.raises(ApiProblem) as error:
+        client_with(lambda request: own).health()
+    assert error.value.code == "index_not_ready"
+
+
+def test_a_health_check_that_times_out_is_a_service_waking_but_a_slow_question_is_just_slow():
+    def slow(request):
+        raise httpx.ReadTimeout("slow")
+
+    with pytest.raises(Waking):
+        client_with(slow).health()
+    with pytest.raises(ApiProblem) as error:
+        client_with(slow).ask("q", "structure", "hybrid", True, None)
+    assert error.value.code == "timeout"
+
+
+def test_the_client_sends_the_token_with_every_request():
+    seen = []
+
+    def handler(request):
+        seen.append(request.headers.get("x-api-key"))
+        return httpx.Response(200, json={})
+
+    http = httpx.Client(base_url="http://api.test", transport=httpx.MockTransport(handler), headers={"X-API-Key": "tok"})
+    client = ApiClient("http://api.test", http)
+    client.health(), client.documents(), client.ask("q", "structure", "hybrid", True, None)
+    assert seen == ["tok", "tok", "tok"]
+    built = ApiClient("http://api.test", token="abc")
+    assert built.http.headers["x-api-key"] == "abc" and "x-api-key" not in ApiClient("http://api.test").http.headers
 
 
 def test_a_service_that_is_not_running_or_too_slow_is_reported_plainly():
@@ -495,3 +532,139 @@ def test_the_key_count_is_not_in_the_header(monkeypatch):
     Fake(monkeypatch)
     text = markdown_text(page().run())
     assert "2 keys" not in text and "indexes ready" in text
+
+
+# --- a public deployment: the password, the token and a service that is asleep ---
+
+
+def login(app, password):
+    app.text_input[0].set_value(password)
+    next(b for b in app.button if getattr(b, "label", "") == "Enter").click()
+    return app.run()
+
+
+def test_with_a_password_nothing_is_shown_or_asked_until_it_is_right(monkeypatch):
+    monkeypatch.setenv("DASHBOARD_PASSWORD", "open-sesame")
+    fake = Fake(monkeypatch)
+    app = page().run()
+    text = markdown_text(app)
+    assert "Enter the access password" in text and "Ask the documents anything" not in text
+    assert not any(b.label == "Ask" for b in app.button if hasattr(b, "label"))  # no question box either
+    assert "notes.pdf" not in text and fake.asked == []
+
+
+def test_a_wrong_password_is_refused_and_the_right_one_opens_the_page(monkeypatch):
+    monkeypatch.setenv("DASHBOARD_PASSWORD", "open-sesame")
+    monkeypatch.setattr("time.sleep", lambda seconds: None)  # the wait after a wrong try is not under test
+    Fake(monkeypatch)
+    app = login(page().run(), "guess")
+    assert "Wrong password" in markdown_text(app) and "Ask the documents anything" not in markdown_text(app)
+    app = login(app, "open-sesame")
+    assert not app.exception and "Ask the documents anything" in markdown_text(app)
+    assert "Enter the access password" not in markdown_text(app.run())  # and it stays open for the session
+
+
+def test_the_password_check_does_not_trust_a_prefix_or_a_different_case(monkeypatch):
+    monkeypatch.setenv("DASHBOARD_PASSWORD", "Open-Sesame")
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    Fake(monkeypatch)
+    app = page().run()
+    for wrong in ("Open", "open-sesame", "Open-Sesame ", ""):
+        app = login(app, wrong)
+        assert "Ask the documents anything" not in markdown_text(app)
+
+
+def test_the_query_parameter_cannot_get_a_question_past_the_password(monkeypatch):
+    monkeypatch.setenv("DASHBOARD_PASSWORD", "pw")
+    fake = Fake(monkeypatch)
+    app = page()
+    app.query_params["q"] = "sneaky"
+    app.run()
+    assert fake.asked == [] and "Enter the access password" in markdown_text(app)
+
+
+def test_on_render_the_page_will_not_open_without_a_password(monkeypatch):
+    monkeypatch.setenv("RENDER", "true")
+    monkeypatch.delenv("DASHBOARD_PASSWORD", raising=False)
+    fake = Fake(monkeypatch)
+    app = page().run()
+    text = markdown_text(app)
+    assert "not set up" in text and "DASHBOARD_PASSWORD is not set" in text
+    assert "Ask the documents anything" not in text and fake.asked == []
+
+
+def test_the_token_from_the_settings_is_sent_to_the_service(monkeypatch):
+    monkeypatch.setenv("API_TOKEN", "service-token")
+    Fake(monkeypatch)
+    built = []
+    original = ApiClient.__init__
+
+    def spy(self, base_url="x", http=None, token=""):
+        built.append(token)
+        original(self, base_url, http, token)
+
+    monkeypatch.setattr(ApiClient, "__init__", spy)
+    page("http://token-test.invalid").run()
+    assert "service-token" in built
+
+
+def test_a_sleeping_service_is_waited_for_and_the_page_then_opens(monkeypatch):
+    monkeypatch.setenv("DASHBOARD_WAKE_STEP", "0")
+    calls = []
+
+    def health(client):
+        calls.append(1)
+        if len(calls) < 3:
+            raise Waking("http://api.test is not responding yet (HTTP 503)")
+        return {"status": "ok", "ready": True, "api_keys": 1, "strategies": {"structure": {"indexed": True}}}
+
+    Fake(monkeypatch)
+    monkeypatch.setattr(ApiClient, "health", health)
+    app = page().run()
+    assert len(calls) == 3 and not app.exception
+    text = markdown_text(app)
+    assert "service online" in text and "Ask the documents anything" in text and "Waking up the service" not in text
+
+
+def test_a_service_that_never_wakes_is_reported_after_the_limit(monkeypatch):
+    monkeypatch.setenv("DASHBOARD_WAKE_STEP", "0")
+    monkeypatch.setenv("DASHBOARD_WAKE_SECONDS", "0.05")
+    Fake(monkeypatch)
+
+    def health(client):
+        raise Waking("http://api.test did not answer within 30 seconds")
+
+    monkeypatch.setattr(ApiClient, "health", health)
+    text = markdown_text(page().run())
+    assert "service offline" in text or "not running" in text
+    assert "did not wake up within" in text or "service offline" in text
+
+
+def test_waking_while_asking_says_to_wait_a_minute_not_to_start_the_service(monkeypatch):
+    fake = Fake(monkeypatch, ask=Waking("http://api.test is not responding yet (HTTP 502)"))
+    app = type_and_ask(page().run(), "q")
+    text = markdown_text(app)
+    assert "waking up" in text and "about a minute" in text and "09a_api_start.sh" not in text
+    assert len(fake.asked) == 1
+
+
+def test_a_refused_connection_is_offline_at_once_and_not_waited_for(monkeypatch):
+    monkeypatch.setenv("DASHBOARD_WAKE_SECONDS", "100")
+    Fake(monkeypatch)
+    calls = []
+
+    def health(client):
+        calls.append(1)
+        raise Unreachable("nothing is answering at http://api.test")
+
+    monkeypatch.setattr(ApiClient, "health", health)
+    text = markdown_text(page().run())
+    assert len(calls) == 1 and "service offline" in text  # connection refused is not a sleeping service
+
+
+def test_empty_or_bad_wake_settings_mean_the_defaults_and_do_not_crash_the_page(monkeypatch):
+    monkeypatch.setenv("DASHBOARD_WAKE_SECONDS", "")
+    monkeypatch.setenv("DASHBOARD_WAKE_STEP", "often")
+    Fake(monkeypatch)
+    app = page().run()
+    assert not app.exception and "Ask the documents anything" in markdown_text(app)

@@ -240,6 +240,21 @@ def waiting(seconds: float, note: str) -> str:
     )
 
 
+def waking(seconds: float) -> str:
+    return (
+        f'<div class="card wait"><h4>Waking up the service</h4><div class="t">{seconds:04.1f}s</div><div class="scan"></div>'
+        '<div class="muted">Free hosting puts a service to sleep after 15 idle minutes. It wakes on this visit, '
+        "which takes about a minute. This page continues by itself.</div></div>"
+    )
+
+
+def login_header() -> str:
+    return (
+        '<div class="topline"><div class="brand"><div class="logo"><i></i></div>'
+        "<div><h1>Hybrid <b>RAG</b></h1><p>Enter the access password to continue</p></div></div></div>"
+    )
+
+
 def error_card(title: str, message: str, hint: str = "") -> str:
     return (
         f'<div class="card error"><h4>{esc(title)}</h4><div style="font-size:1.02rem;margin-bottom:.4rem">{esc(message)}</div>'

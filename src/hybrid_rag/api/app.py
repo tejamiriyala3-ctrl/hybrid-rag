@@ -108,16 +108,38 @@ def _error(status: int, code: str, message: str, detail: object = None, headers:
     return JSONResponse({"error": {"code": code, "message": message, "detail": detail}}, status, headers=headers)
 
 
-def create_app(service: Service | None = None, api_token: str | None = None, rate_limit: int | None = None) -> FastAPI:
-    """`api_token` and `rate_limit` default to API_TOKEN and API_RATE_LIMIT_PER_MINUTE in the settings."""
-    service = service or Service(data_dir_setting())
+def protect_setting() -> bool:
+    """Should questions, searches and the document list need the token too? On when API_PROTECT_QUESTIONS is
+    true, and always on Render, where the service is public and every question spends free-model requests."""
+    return os.environ.get("API_PROTECT_QUESTIONS", "").strip().lower() in ("1", "true", "yes", "on") or bool(
+        os.environ.get("RENDER")
+    )
+
+
+def create_app(
+    service: Service | None = None, api_token: str | None = None, rate_limit: int | None = None,
+    protect_questions: bool | None = None,
+) -> FastAPI:
+    """The settings API_TOKEN, API_RATE_LIMIT_PER_MINUTE and API_PROTECT_QUESTIONS fill in what is not given.
+
+    The service refuses to start unprotected on a public host: when the questions are protected, or the
+    service runs on Render, there must be a token.
+    """
     token = (os.environ.get("API_TOKEN", "") if api_token is None else api_token).strip()
+    protect = protect_setting() if protect_questions is None else protect_questions
+    if (protect or os.environ.get("RENDER")) and not token:
+        raise ValueError(
+            "API_TOKEN is not set. A public service must not run open: set API_TOKEN to a long random value "
+            "(for example from: python3 -c \"import secrets; print(secrets.token_urlsafe(32))\")."
+        )
+    service = service or Service(data_dir_setting())
     if rate_limit is None:
         rate_limit = rate_limit_setting()
     limiter = RateLimiter(rate_limit)
     key_header = APIKeyHeader(
         name="X-API-Key", auto_error=False,
-        description="Required for /v1/ingest when the server has API_TOKEN set.",
+        description="Required for /v1/ingest when the server has API_TOKEN set, and for questions, searches and "
+        "the document list too when API_PROTECT_QUESTIONS is on (always on Render).",
     )
 
     app = FastAPI(
@@ -154,13 +176,21 @@ def create_app(service: Service | None = None, api_token: str | None = None, rat
                 retry_after=int(wait) + 1,
             )
 
+    def check_token(supplied: str | None, what: str) -> None:
+        if not (supplied and hmac.compare_digest(supplied.encode(), token.encode())):
+            raise Unauthorized(f"{what} needs the X-API-Key header")
+
     def require_token(supplied: str | None = Depends(key_header)) -> None:
-        if token and not (supplied and hmac.compare_digest(supplied.encode(), token.encode())):
-            raise Unauthorized("adding documents needs the X-API-Key header")
+        if token:
+            check_token(supplied, "adding documents")
+
+    def require_token_for_questions(supplied: str | None = Depends(key_header)) -> None:
+        if protect:  # checked before the rate limit, so strangers cannot use up a legitimate client's allowance
+            check_token(supplied, "this request")
 
     @app.post("/v1/ask", response_model=AskResponse, tags=["questions"], summary="Ask a question",
               responses={**ERRORS, 429: {"model": ErrorResponse, "description": "Too many questions."}},
-              dependencies=[Depends(limit_questions)])
+              dependencies=[Depends(require_token_for_questions), Depends(limit_questions)])
     def ask(request: AskRequest) -> AskResponse:
         """Answer from the documents with numbered citations, or refuse and show what was found.
 
@@ -173,7 +203,7 @@ def create_app(service: Service | None = None, api_token: str | None = None, rat
 
     @app.post("/v1/search", response_model=SearchResponse, tags=["questions"], summary="Compare the searches",
               responses={**ERRORS, 429: {"model": ErrorResponse, "description": "Too many questions."}},
-              dependencies=[Depends(limit_questions)])
+              dependencies=[Depends(require_token_for_questions), Depends(limit_questions)])
     def search(request: SearchRequest) -> SearchResponse:
         """Retrieval only: no answer model is asked, so it uses no free-model request.
 
@@ -183,7 +213,8 @@ def create_app(service: Service | None = None, api_token: str | None = None, rat
         """
         return service.search(request)
 
-    @app.get("/v1/documents", response_model=DocumentsResponse, tags=["documents"], summary="List documents")
+    @app.get("/v1/documents", response_model=DocumentsResponse, tags=["documents"], summary="List documents",
+             dependencies=[Depends(require_token_for_questions)])
     def documents() -> DocumentsResponse:
         """Every loaded document, how many chunks each strategy's index holds for it, and which
         strategies are missing it."""

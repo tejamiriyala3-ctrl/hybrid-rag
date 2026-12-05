@@ -1,0 +1,40 @@
+# Render Blueprint: two free web services, the API and the dashboard.
+# Secrets are never written here: `sync: false` makes Render ask for each value when the Blueprint is created.
+# The documents are the public sample in sample_data/ (the free plan's disk is wiped on every restart,
+# so the index is committed to the repo instead of being built on the server).
+services:
+  - type: web
+    name: hybrid-rag-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r deploy/requirements.lock.txt && pip install --no-deps .
+    startCommand: python -m hybrid_rag.api --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: DATA_DIR
+        value: sample_data
+      - key: OPENROUTER_EMBEDDING_MODEL
+        value: nvidia/nemotron-3.5-embed-8b:free
+      - key: API_PROTECT_QUESTIONS
+        value: "true"
+      - key: API_RATE_LIMIT_PER_MINUTE
+        value: "20"
+      - key: OPENROUTER_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY_2
+        sync: false
+      - key: API_TOKEN
+        sync: false
+
+  - type: web
+    name: hybrid-rag-dashboard
+    runtime: python
+    plan: free
+    buildCommand: pip install -r deploy/requirements.lock.txt && pip install --no-deps .
+    startCommand: python -m hybrid_rag.dashboard --host 0.0.0.0 --port $PORT --no-browser
+    envVars:
+      - key: API_URL
+        sync: false
+      - key: API_TOKEN
+        sync: false
+      - key: DASHBOARD_PASSWORD
+        sync: false

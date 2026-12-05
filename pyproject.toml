@@ -26,6 +26,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=8",
+    "pyyaml>=6",  # reads render.yaml in a test
     "reportlab>=4",  # creates sample PDFs inside the tests
 ]
 

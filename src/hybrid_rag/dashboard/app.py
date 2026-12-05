@@ -3,6 +3,7 @@
 It reaches the pipeline only through the web service (API_URL), never by importing it.
 """
 
+import hmac
 import json
 import os
 import time
@@ -10,19 +11,14 @@ import time
 import streamlit as st
 
 from hybrid_rag.dashboard import components as ui
-from hybrid_rag.dashboard.client import DEFAULT_URL, ApiClient, ApiProblem, Unreachable
+from hybrid_rag.dashboard.examples import DEFAULT_EXAMPLES
+from hybrid_rag.dashboard.client import DEFAULT_URL, ApiClient, ApiProblem, Unreachable, Waking
 from hybrid_rag.dashboard.jobs import Job
 from hybrid_rag.dashboard.text import esc, link_citations, shorten
 from hybrid_rag.dashboard.theme import CSS
 
 STRATEGIES = ("structure", "fixed", "semantic")
 SEARCHES = ("hybrid", "dense")
-DEFAULT_EXAMPLES = (
-    "What are the three building blocks of a learning algorithm?",
-    "Why does overfitting happen?",
-    "How does gradient descent update the weights?",
-    "What is the attention mechanism in a transformer?",
-)
 HOW = [
     ("01", "Retrieve", "Meaning-based and keyword search find candidate passages, merged by rank."),
     ("02", "Rerank", "A reranker reads each passage with the question and keeps the best five."),
@@ -37,9 +33,28 @@ def examples() -> list[str]:
     return configured or list(DEFAULT_EXAMPLES)
 
 
+def number_setting(name: str, default: float) -> float:
+    """A number from the settings. An empty value (as in .env.example) means the default."""
+    value = os.environ.get(name, "").strip()
+    try:
+        return float(value) if value else default
+    except ValueError:
+        return default
+
+
+WAKE_LIMIT = number_setting("DASHBOARD_WAKE_SECONDS", 150)  # how long to wait for a sleeping service
+WAKE_STEP = number_setting("DASHBOARD_WAKE_STEP", 3)
+PASSWORD = os.environ.get("DASHBOARD_PASSWORD", "").strip()
+ON_RENDER = bool(os.environ.get("RENDER"))  # Render sets this on its own services
+
+
 @st.cache_resource
-def client_for(url: str) -> ApiClient:
-    return ApiClient(url)
+def client_for(url: str, token: str = "") -> ApiClient:
+    return ApiClient(url, token=token)
+
+
+def make_client(url: str) -> ApiClient:
+    return client_for(url, os.environ.get("API_TOKEN", "").strip())
 
 
 def problem_card(error: dict) -> str:
@@ -48,9 +63,14 @@ def problem_card(error: dict) -> str:
 
 def describe(error: Exception) -> dict:
     """An error as the page shows it: a title, what happened and what to do."""
+    if isinstance(error, Waking):
+        return {"title": "The service is waking up", "message": str(error),
+                "hint": "Free hosting puts a service to sleep after 15 idle minutes and wakes it on the next visit. "
+                        "This takes about a minute: wait a little and ask again."}
     if isinstance(error, Unreachable):
-        return {"title": "The service is not running", "message": str(error),
-                "hint": "Start it in another terminal:  ./golden_checks/09a_api_start.sh"}
+        hint = ("Check the service address under Connection in the sidebar." if ON_RENDER
+                else "Start it in another terminal:  ./golden_checks/09a_api_start.sh")
+        return {"title": "The service is not running", "message": str(error), "hint": hint}
     wait = f" Try again in about {error.retry_after} seconds." if error.retry_after else ""
     hints = {
         "rate_limited": "Questions are limited per minute because each uses free-model requests.",
@@ -63,16 +83,64 @@ def describe(error: Exception) -> dict:
             "hint": (hints.get(error.code, "") + wait).strip()}
 
 
+def wake(client: ApiClient) -> dict:
+    """Wait for a sleeping service (free hosting wakes it on the first visit, which takes about a minute)."""
+    slot = st.empty()
+    started = time.monotonic()
+    while True:
+        slot.markdown(ui.waking(time.monotonic() - started), unsafe_allow_html=True)
+        try:
+            health = client.health()
+            slot.empty()
+            return health
+        except Waking as error:
+            if time.monotonic() - started > WAKE_LIMIT:
+                slot.empty()
+                return {"offline": f"{error}. It did not wake up within {int(WAKE_LIMIT)} seconds."}
+        except (Unreachable, ApiProblem) as error:
+            slot.empty()
+            return {"offline": str(error)}
+        time.sleep(WAKE_STEP)
+
+
 def read_health(client: ApiClient, force: bool = False) -> dict:
     """The service's health, looked up at most every 10 seconds."""
     state = st.session_state
     if force or "health" not in state or time.monotonic() - state.health_at > 10:
         try:
             state.health = client.health()
+        except Waking as error:
+            state.health = wake(client) if WAKE_LIMIT > 0 else {"offline": str(error)}
         except (Unreachable, ApiProblem) as error:
             state.health = {"offline": str(error)}
         state.health_at = time.monotonic()
     return state.health
+
+
+def locked() -> bool:
+    """True (after drawing the login page) when a password is needed and has not been given yet."""
+    if ON_RENDER and not PASSWORD:  # a public page must not open without one
+        st.markdown(ui.error_card("This dashboard is not set up", "DASHBOARD_PASSWORD is not set.",
+                                  "Set it in the service's environment settings and deploy again."), unsafe_allow_html=True)
+        return True
+    if not PASSWORD or st.session_state.get("authed"):
+        return False
+    st.markdown('<div style="height:12vh"></div>', unsafe_allow_html=True)
+    _, middle, _ = st.columns([1, 1.5, 1])
+    with middle:
+        st.markdown(ui.login_header(), unsafe_allow_html=True)
+        with st.form("login", border=False):
+            typed = st.text_input("Access password", type="password", placeholder="Access password",
+                                  label_visibility="collapsed")
+            entered = st.form_submit_button("Enter", type="primary", use_container_width=True)
+        if entered:
+            if hmac.compare_digest(typed.encode(), PASSWORD.encode()):
+                st.session_state.authed = True
+                st.rerun()
+            st.session_state.failures = st.session_state.get("failures", 0) + 1
+            time.sleep(min(1.5 * st.session_state.failures, 8))  # each wrong try makes the next wait longer
+            st.markdown(ui.error_card("Wrong password", "That is not the access password."), unsafe_allow_html=True)
+    return True
 
 
 def ask_and_compare(client: ApiClient, question: str, options: dict, compare: bool) -> dict:
@@ -123,7 +191,10 @@ state.setdefault("pending", None)
 state.setdefault("autorun_done", False)
 state.setdefault("api_url", os.environ.get("API_URL", "").strip() or DEFAULT_URL)
 
-client = client_for(state.api_url)
+if locked():  # nothing else is drawn, and no request is made, before the password is right
+    st.stop()
+
+client = make_client(state.api_url)
 health = read_health(client)
 online = "offline" not in health
 
@@ -169,7 +240,7 @@ with st.sidebar:
             st.caption(f'{health.get("api_keys", 0)} API keys configured on the service')
         state.api_url = st.text_input("Service address", value=state.api_url)
         if st.button("Check again", key="recheck"):
-            read_health(client_for(state.api_url), force=True)
+            read_health(make_client(state.api_url), force=True)
             st.rerun()
 
 detail = ""

@@ -8,7 +8,7 @@ cd "/Users/suryamiriyala/Desktop/Final 6 projects /Hybrid Rag"
 Run each command on its own line, without the text after a `#`, because your terminal passes it on as part of the command.
 
 ## 1. The tests (free)
-Expect `83 passed`: the dashboard's and the web service's.
+Expect `102 passed`: the dashboard's and the web service's.
 ```bash
 ./golden_checks/10b_dashboard_tests.sh
 ```

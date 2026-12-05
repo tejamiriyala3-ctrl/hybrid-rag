@@ -28,3 +28,6 @@ __pycache__/
 
 # Runs of the metrics suite: judge reasons quote your private notes
 /evaluation/runs/
+
+# Built by `pip install .`
+/build/
