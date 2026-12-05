@@ -78,7 +78,8 @@ def test_the_api_is_protected_and_reads_the_committed_sample(blueprint):
 
 
 def test_the_dashboard_needs_the_password_the_token_and_the_apis_address(blueprint):
-    assert set(variables(services(blueprint)["hybrid-rag-dashboard"])) == {"API_URL", "API_TOKEN", "DASHBOARD_PASSWORD"}
+    needed = {"API_URL", "API_TOKEN", "DASHBOARD_PASSWORD"}
+    assert needed <= set(variables(services(blueprint)["hybrid-rag-dashboard"]))
 
 
 def test_the_python_version_is_pinned_because_renders_default_is_newer_than_the_one_tested():
@@ -137,3 +138,8 @@ def test_the_sample_answers_the_examples_but_has_nothing_on_the_one_that_must_be
     for needed in ("loss function", "overfitting", "gradient descent", "learning rate"):
         assert needed in text
     assert "transformer" not in text and "attention" not in text  # the refusal demo depends on this
+
+
+def test_the_deployed_dashboard_is_set_to_be_light_on_a_fraction_of_a_cpu(blueprint):
+    dashboard = variables(services(blueprint)["hybrid-rag-dashboard"])
+    assert dashboard["DASHBOARD_TICK"]["value"] == "1" and dashboard["DASHBOARD_COMPARE_DEFAULT"]["value"] == "false"

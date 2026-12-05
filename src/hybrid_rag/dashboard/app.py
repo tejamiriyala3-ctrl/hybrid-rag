@@ -42,6 +42,13 @@ def number_setting(name: str, default: float) -> float:
         return default
 
 
+def flag_setting(name: str, default: bool) -> bool:
+    """A yes/no setting. An empty value means the default."""
+    value = os.environ.get(name, "").strip().lower()
+    return default if not value else value in ("1", "true", "yes", "on")
+
+
+TICK = max(number_setting("DASHBOARD_TICK", 0.2), 0.05)  # seconds between redraws of the live timer
 WAKE_LIMIT = number_setting("DASHBOARD_WAKE_SECONDS", 150)  # how long to wait for a sleeping service
 WAKE_STEP = number_setting("DASHBOARD_WAKE_STEP", 3)
 PASSWORD = os.environ.get("DASHBOARD_PASSWORD", "").strip()
@@ -117,6 +124,16 @@ def read_health(client: ApiClient, force: bool = False) -> dict:
     return state.health
 
 
+def read_documents(client: ApiClient) -> dict:
+    """The document list, asked for at most once a minute: the page reruns on every click, and each
+    request to a service on slow hosting costs time."""
+    state = st.session_state
+    if "documents" not in state or time.monotonic() - state.documents_at > 60:
+        state.documents = client.documents()
+        state.documents_at = time.monotonic()
+    return state.documents
+
+
 def locked() -> bool:
     """True (after drawing the login page) when a password is needed and has not been given yet."""
     if ON_RENDER and not PASSWORD:  # a public page must not open without one
@@ -163,7 +180,7 @@ def start(work) -> Job:
 def wait_for(job: Job, note: str) -> None:
     """Show a live timer until the job is done. A rerun that interrupts this simply waits again."""
     slot = st.empty()
-    while not job.wait(0.2):
+    while not job.wait(TICK):
         slot.markdown(ui.waiting(job.seconds, note), unsafe_allow_html=True)
     slot.empty()
 
@@ -209,7 +226,8 @@ with st.sidebar:
     custom = st.toggle("Custom refusal threshold", value=False, key="custom_threshold",
                        help="Below this relevance the answer model is not asked. The server's own value is 0.38 unless changed.")
     min_confidence = st.slider("Minimum relevance", 0.0, 1.0, 0.38, 0.01, key="threshold") if custom else None
-    compare_auto = st.toggle("Compare searches after each answer", value=True, key="compare_auto",
+    compare_auto = st.toggle("Compare searches after each answer", value=flag_setting("DASHBOARD_COMPARE_DEFAULT", True),
+                             key="compare_auto",
                              help="Free: retrieval only, no free-model request.")
 
     st.markdown('<div class="side-label">Try one</div>', unsafe_allow_html=True)
@@ -227,7 +245,7 @@ with st.sidebar:
     st.markdown('<div class="side-label">Documents</div>', unsafe_allow_html=True)
     if online:
         try:
-            listing = client.documents()
+            listing = read_documents(client)
             for doc in listing["documents"]:
                 st.markdown(f'<div class="muted" style="font-size:.8rem">{esc(doc["source_file"])} '
                             f'<span class="mono">({doc["records"]})</span></div>', unsafe_allow_html=True)

@@ -16,12 +16,16 @@ THEME = {
 }
 
 
-def command(port: int, host: str, headless: bool) -> list[str]:
+def command(port: int, host: str, headless: bool, production: bool = False) -> list[str]:
     app = Path(__file__).with_name("app.py")
     parts = [sys.executable, "-m", "streamlit", "run", str(app), "--server.port", str(port),
              "--server.address", host, "--browser.gatherUsageStats", "false", "--client.toolbarMode", "minimal"]
     if headless:
         parts += ["--server.headless", "true"]
+    if production:
+        # Without the watchdog package Streamlit polls every source file for changes, and a server with a
+        # fraction of a CPU spends much of its time doing that. A deployed page never edits its own code.
+        parts += ["--server.fileWatcherType", "none", "--server.runOnSave", "false"]
     for key, value in THEME.items():
         parts += [f"--theme.{key}", value]
     return parts
@@ -38,7 +42,7 @@ def main() -> int:
     os.environ["API_URL"] = args.api_url or os.environ.get("API_URL", "").strip() or DEFAULT_URL
     print(f"dashboard: http://{'localhost' if args.host in ('127.0.0.1', '0.0.0.0') else args.host}:{args.port}"
           f"  (service: {os.environ['API_URL']})")
-    return subprocess.call(command(args.port, args.host, args.no_browser))
+    return subprocess.call(command(args.port, args.host, args.no_browser, production=bool(os.environ.get("RENDER"))))
 
 
 if __name__ == "__main__":

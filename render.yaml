@@ -32,6 +32,12 @@ services:
     buildCommand: pip install -r deploy/requirements.lock.txt && pip install --no-deps .
     startCommand: python -m hybrid_rag.dashboard --host 0.0.0.0 --port $PORT --no-browser
     envVars:
+      # Light settings for a 0.1 CPU service: redraw the waiting timer once a second instead of five times,
+      # and run the free search comparison only when asked.
+      - key: DASHBOARD_TICK
+        value: "1"
+      - key: DASHBOARD_COMPARE_DEFAULT
+        value: "false"
       - key: API_URL
         sync: false
       - key: API_TOKEN

@@ -668,3 +668,45 @@ def test_empty_or_bad_wake_settings_mean_the_defaults_and_do_not_crash_the_page(
     Fake(monkeypatch)
     app = page().run()
     assert not app.exception and "Ask the documents anything" in markdown_text(app)
+
+
+# --- keeping the page light on a slow host ---
+
+
+def test_a_deployed_dashboard_does_not_watch_its_own_source_files():
+    from hybrid_rag.dashboard.__main__ import command
+
+    local = command(8501, "127.0.0.1", False)
+    deployed = command(10000, "0.0.0.0", True, production=True)
+    assert "--server.fileWatcherType" not in local
+    assert deployed[deployed.index("--server.fileWatcherType") + 1] == "none"
+    assert deployed[deployed.index("--server.runOnSave") + 1] == "false"
+
+
+def test_the_document_list_is_asked_for_once_a_minute_not_on_every_click(monkeypatch):
+    fake = Fake(monkeypatch)
+    calls = []
+    original = ApiClient.documents
+
+    def counting(client):
+        calls.append(1)
+        return original(client)
+
+    monkeypatch.setattr(ApiClient, "documents", counting)
+    app = page().run()
+    for toggle in ("verify", "custom_threshold", "compare_auto"):
+        app.toggle(key=toggle).set_value(not app.toggle(key=toggle).value)
+        app = app.run()
+    assert len(calls) == 1 and not app.exception and fake.asked == []
+
+
+def test_the_comparison_can_be_off_by_default_and_the_timer_setting_is_safe(monkeypatch):
+    monkeypatch.setenv("DASHBOARD_COMPARE_DEFAULT", "false")
+    monkeypatch.setenv("DASHBOARD_TICK", "0")  # too small a value is raised to a safe minimum
+    fake = Fake(monkeypatch)
+    app = page().run()
+    assert app.toggle(key="compare_auto").value is False
+    app = type_and_ask(app, "q")
+    assert fake.searched == [] and "Because of noise" in markdown_text(app)  # the answer without the comparison
+    monkeypatch.setenv("DASHBOARD_COMPARE_DEFAULT", "")
+    assert page().run().toggle(key="compare_auto").value is True  # empty means the default, on
