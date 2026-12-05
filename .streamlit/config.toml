@@ -1,0 +1,15 @@
+# Used when the dashboard is started from the project folder. `python -m hybrid_rag.dashboard`
+# passes the same theme on the command line, so it also works from anywhere else.
+[theme]
+base = "dark"
+primaryColor = "#22D3EE"
+backgroundColor = "#050813"
+secondaryBackgroundColor = "#0A0F20"
+textColor = "#E7ECF6"
+font = "sans serif"
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"

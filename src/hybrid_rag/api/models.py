@@ -137,6 +137,67 @@ class AskResponse(BaseModel):
     elapsed_seconds: float
 
 
+SearchMode = Literal["hybrid", "dense", "keyword"]
+
+
+class SearchRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+    strategy: Strategy = "structure"
+    modes: list[SearchMode] = Field(
+        default_factory=lambda: ["hybrid", "dense", "keyword"], min_length=1, max_length=3,
+        description="Which searches to run and compare. keyword needs no embedding.",
+    )
+    min_confidence: float | None = Field(None, ge=0, le=1, description="Used only to say whether each mode would refuse.")
+
+    model_config = ConfigDict(json_schema_extra={"examples": [
+        {"question": "Why does overfitting happen?", "strategy": "structure", "modes": ["hybrid", "dense"]}
+    ]})
+
+
+class CandidateOut(BaseModel):
+    rank: int = Field(description="Position in this search's own ranking, before reranking.")
+    reranked_rank: int = Field(description="Position among all this search's candidates after reranking.")
+    chunk_id: str
+    source_file: str
+    heading_path: str | None = None
+    page_number: int | None = None
+    score: float = Field(description="This search's own score (its scale depends on the search).")
+    excerpt: str
+    dense_rank: int | None = Field(None, description="Hybrid only: rank in the dense search, if found there.")
+    keyword_rank: int | None = Field(None, description="Hybrid only: rank in the keyword search, if found there.")
+
+
+class FinalOut(BaseModel):
+    number: int
+    chunk_id: str
+    source_file: str
+    heading_path: str | None = None
+    page_number: int | None = None
+    text: str
+    relevance: float
+    before_rank: int = Field(description="Position before reranking.")
+
+
+class ModeResult(BaseModel):
+    mode: SearchMode
+    score_kind: str = Field(description="What the candidates' scores mean in this mode.")
+    candidates: list[CandidateOut] = Field(description="The first 10 of the 20 candidates, before reranking.")
+    final: list[FinalOut] = Field(description="The five chunks the answer model would see, after reranking.")
+    best_relevance: float | None = None
+    would_refuse: bool = Field(description="The best relevance is below the minimum, so no answer would be written.")
+
+
+class SearchResponse(BaseModel):
+    question: str
+    strategy: Strategy
+    results: list[ModeResult]
+    threshold: float
+    same_final: bool = Field(description="Every mode would show the answer model the same five chunks.")
+    usage: UsageOut
+    warnings: list[str]
+    elapsed_seconds: float
+
+
 class DocumentOut(BaseModel):
     doc_id: str
     source_file: str

@@ -21,6 +21,8 @@ from .models import (
     ErrorResponse,
     HealthResponse,
     IngestResponse,
+    SearchRequest,
+    SearchResponse,
     Strategy,
 )
 from .service import Service, ServiceError, TooLarge, Unprocessable
@@ -168,6 +170,18 @@ def create_app(service: Service | None = None, api_token: str | None = None, rat
         completeness parts of the confidence unknown.
         """
         return service.ask(request)
+
+    @app.post("/v1/search", response_model=SearchResponse, tags=["questions"], summary="Compare the searches",
+              responses={**ERRORS, 429: {"model": ErrorResponse, "description": "Too many questions."}},
+              dependencies=[Depends(limit_questions)])
+    def search(request: SearchRequest) -> SearchResponse:
+        """Retrieval only: no answer model is asked, so it uses no free-model request.
+
+        For each requested search (hybrid, dense or keyword) it returns the first 10 candidates before
+        reranking and the five chunks the answer model would see after reranking, and whether the best
+        relevance is below the refusal threshold. One reranker call scores every chunk any search found.
+        """
+        return service.search(request)
 
     @app.get("/v1/documents", response_model=DocumentsResponse, tags=["documents"], summary="List documents")
     def documents() -> DocumentsResponse:

@@ -1217,3 +1217,56 @@ The dashboard (Step 17) and Docker (Step 18) both need a service to talk to. It 
 3. **Normal:** Why is "the documents do not hold the answer" returned as a normal 200 reply with `answered: false`, instead of an error status?
 
 Status: not answered yet.
+
+
+## Step 17: The query dashboard
+
+Plan item: Phase 5, item 2 (a frontend with the answer and clickable citations, the retrieved chunks ranked by relevance, confidence by dimension, and a hybrid versus dense comparison side by side)
+
+### Part A: Before building
+
+#### What we're building
+A web page (Streamlit) where you type a question and see the whole result without reading JSON: the answer with each `[1]` turned into a link to its source, the five sources best first with their relevance, the claim-by-claim check, the confidence as rings (retrieval, coverage, completeness, and the total with the weakest part named), and a section that compares the searches side by side. A refusal is shown as what was found and where to look.
+
+#### Why
+It is the part reviewers see first, and it makes the earlier steps visible: refusals, confidence by part and the claim check stop being JSON.
+
+#### Decisions (4 December 2026, all the recommended ones, plus your wish for a futuristic, interactive and professional look)
+1. Streamlit rather than React.
+2. The comparison uses a new free search-only endpoint, `POST /v1/search`, with an optional button that writes both full answers.
+3. A keyword-only column next to hybrid and dense.
+4. Citation numbers are links that jump to the source card and light it up.
+5. The dashboard never imports the pipeline: it talks to the web service only (`API_URL`), which is what lets Step 18 run it as its own container.
+6. No upload from the dashboard (it would change your real `data/` folder): it lists the documents only.
+7. Tests with a fake service, and scripts and a commands file as before.
+
+### What was built
+- **`POST /v1/search`** in the web service (retrieval only, no free-model request). For each search (hybrid, dense, keyword) it returns the first 10 candidates before reranking, how far the reranker moves each, and the five chunks the answer model would see after reranking. One reranker call scores every chunk any search found. 6 new tests; 37 service tests in all.
+- **The dashboard** in `src/hybrid_rag/dashboard/`: the page, a client for the service, a dark glass-and-neon theme with restrained motion (rings that draw themselves, cards that rise in, relevance bars that grow, a live timer with a scanning bar while a slow free model works, and a flash on the source you jump to; all of it switched off for readers who ask for reduced motion), and the HTML pieces. Start it with `python -m hybrid_rag.dashboard`.
+- **Interactive:** example questions and earlier questions in the sidebar (clicking one shows it without asking again), settings for chunking strategy, search mode, claim check on or off and a custom refusal threshold, a choice of which searches to compare and a switch between "before" and "after reranking", "Write both answers", a download button for the raw result, and a question can be passed in the address (`?q=...`).
+- **Honest about what is unknown:** an unknown confidence part is a dashed empty ring, never a zero, and a declined answer shows "no total". The run strip lists what really happened (which model answered, which judged, what it cost), not an invented progress bar.
+- **Safe by construction:** text from documents and models reaches the page only after HTML escaping, so a passage that contains markup is shown as text. A test feeds it `<script>` and `<img onerror>`.
+- **A choice that changed during the build:** Streamlit's tabs jump back to the first tab whenever a widget inside them changes, which made the comparison view unusable. I replaced them with a selector that remembers its choice.
+- **A slow question survives you touching the page.** Streamlit stops the running script whenever you click anything, and a question takes up to a minute and spends free-model requests. The first version would have lost the answer (and the requests) if you clicked a toggle while waiting. Now each question runs in a background job that writes its result into the history, and the page waits for it again after any click. I checked this in the browser by changing the search mode in the sidebar three seconds into a five-second question: the answer still arrived and the earlier-questions list had one entry. The demo service answers instantly, so neither the screenshots nor the first tests could have shown this.
+- **Tests:** 481 pass (52 new). The page itself is tested with Streamlit's app tester and a fake service.
+- **Screenshots** are in `docs/screenshots/`. They were made with a demo service that uses pretend models and a short sample text, not your notes, with no keys set, and they were taken in a real browser. The number of API keys is shown only in the sidebar's Connection box, not in the page header.
+
+### First results (4 December 2026)
+- Checked in a real browser: the answer with clickable citations (clicking `[3]` scrolls to source 3 and lights it up), the rings, the sources, the claim check, the comparison (before and after reranking) and the refusal and offline views.
+- Against your real service and notes: the page shows "3 of 3 indexes ready", lists both PDFs, and refuses the transformer question in under a second with the closest passages, at no free-model request.
+- **A finding from the comparison:** on a real spam-filter question the three searches (hybrid, dense and keyword) gave the answer model exactly the same five chunks. They found them in a different order (for example the first chunk was 2nd in hybrid and 3rd in dense and keyword), and the reranker settled the order. So after reranking the hybrid and dense choice made no difference on this question. The difference is visible only before reranking. One question proves nothing; the Step 15 numbers are the evidence.
+- Not done in a browser: a full answered question on your real notes (it costs about 4 free requests and 40 seconds). The answered view was checked with the demo service, and the same question was answered earlier through the service itself.
+
+### Limits to know
+- Free models are slow, so a question takes 20 to 60 seconds. The page shows a live timer, but it cannot show real progress, because the service answers in one piece.
+- The dashboard has no login. Anyone who can reach it can use your free requests, so do not expose it publicly as it is.
+- The comparison shows what each search found for one question; it is not a measurement. Step 15's report is the measurement.
+- The look was checked in Chrome only.
+
+### Part B: After building (interview questions)
+
+1. **Scenario:** One of your documents contains the text `<img src=x onerror=alert(1)>`, and a question retrieves that passage. What happens on the dashboard, and where in the code is it prevented?
+2. **Scenario:** On a question the compare section shows exactly the same five chunks for hybrid and dense after reranking. Give two reasons this can happen, say what it does and does not tell you about hybrid search, and say what you would look at next.
+3. **Normal:** Why does the dashboard reach the pipeline only through the web service instead of importing it directly?
+
+Status: not answered yet.

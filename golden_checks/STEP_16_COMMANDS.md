@@ -7,7 +7,7 @@ cd "/Users/suryamiriyala/Desktop/Final 6 projects /Hybrid Rag"
 ```
 
 ## 1. The service's own tests (free)
-Expect `31 passed`. They use pretend models and no network.
+Expect `37 passed`. They use pretend models and no network.
 ```bash
 ./golden_checks/09c_api_tests.sh
 ```

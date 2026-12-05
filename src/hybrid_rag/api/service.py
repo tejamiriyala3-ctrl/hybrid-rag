@@ -30,22 +30,39 @@ from ..llm import DEFAULT_MODELS, ChatChain, ChatError
 from ..openrouter import api_keys
 from ..reranking import DEFAULT_MODEL as DEFAULT_RERANK_MODEL
 from ..reranking import OpenRouterReranker, RerankError
-from ..retrieval import DENSE_WEIGHT, RetrievalError
+from ..retrieval import (
+    CANDIDATES,
+    DENSE_WEIGHT,
+    TOP_N,
+    RetrievalError,
+    check_model,
+    check_request,
+    fuse,
+    keyword_search,
+    order_by_score,
+    score_chunks,
+    search_vector,
+)
 from .models import (
     AskRequest,
     AskResponse,
     ClaimOut,
+    CandidateOut,
     ClaimSourceOut,
     ConfidenceOut,
     DocumentHintOut,
     DocumentOut,
     DocumentsResponse,
+    FinalOut,
     HealthResponse,
     IngestResponse,
+    ModeResult,
     ModelsOut,
     PartOut,
     PassageOut,
     RefusalOut,
+    SearchRequest,
+    SearchResponse,
     SourceOut,
     StrategyOut,
     UsageOut,
@@ -265,6 +282,83 @@ class Service:
             return []
         return [f"the '{strategy}' index does not include {len(missing)} loaded document(s); "
                 "add them again with /v1/ingest or rebuild this index"]
+
+    # --- comparing searches ---
+
+    SCORE_KINDS = {"hybrid": "fused rank score (RRF)", "dense": "cosine similarity", "keyword": "BM25 score"}
+    SHOWN_CANDIDATES = 10
+
+    def search(self, request: SearchRequest) -> SearchResponse:
+        """Retrieval only: what each search finds and what the reranker keeps. No answer is written."""
+        started = time.monotonic()
+        try:
+            threshold = (
+                check_min_confidence(request.min_confidence) if request.min_confidence is not None
+                else min_confidence()
+            )
+        except RetrievalError as error:
+            raise Unprocessable(str(error)) from error
+        modes = list(dict.fromkeys(request.modes))
+        with self._reading():
+            indexes = self._indexes_for(request.strategy)
+            embed, reranker, _ = self._tools()
+            before = (reranker.calls, reranker.cost, embed.sent, embed.reused)
+            try:
+                question = check_request(request.question, TOP_N)
+                dense = []
+                if "hybrid" in modes or "dense" in modes:
+                    check_model(indexes, embed.model)
+                    (vector,) = embed([question])
+                    dense = search_vector(indexes, vector, CANDIDATES)
+                keyword = keyword_search(indexes, question, CANDIDATES)
+                lists = {"dense": dense, "keyword": keyword, "hybrid": fuse(dense, keyword, DENSE_WEIGHT)}
+                # One reranker call scores every chunk any mode found.
+                scores = score_chunks(question, [r.chunk for m in modes for r in lists[m]], reranker)
+            except RetrievalError as error:
+                if "index was built with" in str(error):
+                    raise NotReady(str(error)) from error
+                raise Unprocessable(str(error)) from error
+            except (EmbeddingError, RerankError) as error:
+                raise _unavailable(error) from error
+            warnings = self._stale_warnings(request.strategy, indexes)
+        results = []
+        for mode in modes:
+            reranked = order_by_score(lists[mode], scores)
+            new_rank = {r.chunk_id: r.rank for r in reranked}
+            best = reranked[0].score if reranked else None
+            results.append(ModeResult(
+                mode=mode, score_kind=self.SCORE_KINDS[mode],
+                candidates=[
+                    CandidateOut(
+                        rank=r.rank, reranked_rank=new_rank[r.chunk_id], chunk_id=r.chunk_id,
+                        source_file=r.chunk["source_file"], heading_path=r.chunk.get("heading_path"),
+                        page_number=r.chunk.get("page_number"), score=r.score,
+                        excerpt=" ".join(r.chunk["text"].split())[:180],
+                        dense_rank=getattr(r, "dense_rank", None), keyword_rank=getattr(r, "keyword_rank", None),
+                    )
+                    for r in lists[mode][: self.SHOWN_CANDIDATES]
+                ],
+                final=[
+                    FinalOut(
+                        number=number, chunk_id=r.chunk_id, source_file=r.chunk["source_file"],
+                        heading_path=r.chunk.get("heading_path"), page_number=r.chunk.get("page_number"),
+                        text=r.chunk["text"], relevance=r.score, before_rank=r.before_rank,
+                    )
+                    for number, r in enumerate(reranked[:TOP_N], 1)
+                ],
+                best_relevance=best, would_refuse=best is None or best < threshold,
+            ))
+        finals = [tuple(f.chunk_id for f in r.final) for r in results]
+        return SearchResponse(
+            question=question, strategy=request.strategy, results=results, threshold=threshold,
+            same_final=len({frozenset(f) for f in finals}) <= 1,
+            usage=UsageOut(
+                free_requests=0, rerank_calls=reranker.calls - before[0],
+                rerank_cost_usd=round(reranker.cost - before[1], 6),
+                embeddings_sent=embed.sent - before[2], embeddings_reused=embed.reused - before[3],
+            ),
+            warnings=warnings, elapsed_seconds=round(time.monotonic() - started, 2),
+        )
 
     # --- listing documents ---
 

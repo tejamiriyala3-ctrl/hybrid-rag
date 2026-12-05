@@ -383,7 +383,7 @@ def test_a_missing_key_gives_a_clear_503_not_a_crash(data):
 
 def test_the_openapi_document_describes_every_route_and_error():
     document = create_app(Service(Path("nowhere")), api_token="", rate_limit=0).openapi()
-    assert set(document["paths"]) == {"/v1/ask", "/v1/documents", "/v1/ingest", "/v1/health"}
+    assert set(document["paths"]) == {"/v1/ask", "/v1/search", "/v1/documents", "/v1/ingest", "/v1/health"}
     assert document["info"]["title"] == "Hybrid RAG API"
     ask_route = document["paths"]["/v1/ask"]["post"]
     assert {"200", "422", "429", "503"} <= set(ask_route["responses"])
@@ -456,3 +456,62 @@ def test_a_question_does_not_block_an_ingest_while_the_judge_is_running(data):
 
     service._chat = Probe()
     assert ask(client).status_code == 200 and seen["readers"] == 0
+
+
+# --- comparing the searches (no answer is written) ---
+
+
+def search(client, question="What is the pool answer?", **extra):
+    return client.post("/v1/search", json={"question": question, **extra})
+
+
+def test_search_returns_each_mode_with_candidates_before_and_final_chunks_after_reranking(data):
+    chat = FakeChat()
+    client, _, embed = make(data, chat=chat)
+    reply = search(client)
+    body = reply.json()
+    assert reply.status_code == 200 and [r["mode"] for r in body["results"]] == ["hybrid", "dense", "keyword"]
+    hybrid = body["results"][0]
+    assert hybrid["candidates"][0]["rank"] == 1 and hybrid["candidates"][0]["reranked_rank"] >= 1
+    assert hybrid["final"][0]["number"] == 1 and "pool answer is yes" in hybrid["final"][0]["text"]
+    assert hybrid["score_kind"].startswith("fused") and body["results"][1]["score_kind"] == "cosine similarity"
+    assert chat.requests == 0 and body["usage"]["free_requests"] == 0  # retrieval only
+    assert body["usage"]["rerank_calls"] == 1  # one reranker call scores every chunk any mode found
+    assert body["usage"]["embeddings_sent"] == 1
+
+
+def test_hybrid_candidates_say_where_each_chunk_was_found(data):
+    client, _, _ = make(data)
+    candidate = search(client).json()["results"][0]["candidates"][0]
+    assert candidate["dense_rank"] is not None or candidate["keyword_rank"] is not None
+    dense_only = search(client, modes=["dense"]).json()["results"][0]["candidates"][0]
+    assert dense_only["dense_rank"] is None and dense_only["keyword_rank"] is None
+
+
+def test_keyword_search_alone_needs_no_embedding(data):
+    client, _, embed = make(data)
+    body = search(client, modes=["keyword"]).json()
+    assert body["usage"]["embeddings_sent"] == 0 and embed.sent == 0
+    assert [r["mode"] for r in body["results"]] == ["keyword"] and body["same_final"] is True
+
+
+def test_search_says_whether_each_mode_would_refuse_and_whether_the_final_chunks_match(data):
+    client, _, _ = make(data)
+    refused = search(client, "What is a transformer attention mechanism?").json()
+    assert all(r["would_refuse"] for r in refused["results"]) and refused["threshold"] == 0.38
+    answered = search(client, min_confidence=0.0).json()
+    assert not any(r["would_refuse"] for r in answered["results"])
+    assert isinstance(answered["same_final"], bool)
+
+
+def test_search_rejects_bad_requests_like_ask_does(data):
+    client, _, _ = make(data)
+    for body in ({"question": ""}, {"question": "hi", "modes": []}, {"question": "hi", "modes": ["fuzzy"]},
+                 {"question": "hi", "strategy": "nope"}):
+        assert client.post("/v1/search", json=body).status_code == 422
+    assert search(client, strategy="fixed").status_code == 503  # not built
+
+
+def test_search_counts_against_the_same_rate_limit(data):
+    client, _, _ = make(data, rate_limit=1)
+    assert search(client).status_code == 200 and search(client).status_code == 429

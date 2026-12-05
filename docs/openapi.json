@@ -72,6 +72,68 @@
         }
       }
     },
+    "/v1/search": {
+      "post": {
+        "tags": [
+          "questions"
+        ],
+        "summary": "Compare the searches",
+        "description": "Retrieval only: no answer model is asked, so it uses no free-model request.\n\nFor each requested search (hybrid, dense or keyword) it returns the first 10 candidates before\nreranking and the five chunks the answer model would see after reranking, and whether the best\nrelevance is below the refusal threshold. One reranker call scores every chunk any search found.",
+        "operationId": "search_v1_search_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SearchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request is not valid.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "An index is not built, is being updated, or a service it needs is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many questions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/documents": {
       "get": {
         "tags": [
@@ -428,6 +490,93 @@
         ],
         "title": "Body_ingest_v1_ingest_post"
       },
+      "CandidateOut": {
+        "properties": {
+          "rank": {
+            "type": "integer",
+            "title": "Rank",
+            "description": "Position in this search's own ranking, before reranking."
+          },
+          "reranked_rank": {
+            "type": "integer",
+            "title": "Reranked Rank",
+            "description": "Position among all this search's candidates after reranking."
+          },
+          "chunk_id": {
+            "type": "string",
+            "title": "Chunk Id"
+          },
+          "source_file": {
+            "type": "string",
+            "title": "Source File"
+          },
+          "heading_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heading Path"
+          },
+          "page_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Number"
+          },
+          "score": {
+            "type": "number",
+            "title": "Score",
+            "description": "This search's own score (its scale depends on the search)."
+          },
+          "excerpt": {
+            "type": "string",
+            "title": "Excerpt"
+          },
+          "dense_rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dense Rank",
+            "description": "Hybrid only: rank in the dense search, if found there."
+          },
+          "keyword_rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keyword Rank",
+            "description": "Hybrid only: rank in the keyword search, if found there."
+          }
+        },
+        "type": "object",
+        "required": [
+          "rank",
+          "reranked_rank",
+          "chunk_id",
+          "source_file",
+          "score",
+          "excerpt"
+        ],
+        "title": "CandidateOut"
+      },
       "ClaimOut": {
         "properties": {
           "claim": {
@@ -745,6 +894,67 @@
         ],
         "title": "ErrorResponse"
       },
+      "FinalOut": {
+        "properties": {
+          "number": {
+            "type": "integer",
+            "title": "Number"
+          },
+          "chunk_id": {
+            "type": "string",
+            "title": "Chunk Id"
+          },
+          "source_file": {
+            "type": "string",
+            "title": "Source File"
+          },
+          "heading_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heading Path"
+          },
+          "page_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Number"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "relevance": {
+            "type": "number",
+            "title": "Relevance"
+          },
+          "before_rank": {
+            "type": "integer",
+            "title": "Before Rank",
+            "description": "Position before reranking."
+          }
+        },
+        "type": "object",
+        "required": [
+          "number",
+          "chunk_id",
+          "source_file",
+          "text",
+          "relevance",
+          "before_rank"
+        ],
+        "title": "FinalOut"
+      },
       "HealthResponse": {
         "properties": {
           "status": {
@@ -894,6 +1104,65 @@
           "elapsed_seconds"
         ],
         "title": "IngestResponse"
+      },
+      "ModeResult": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "hybrid",
+              "dense",
+              "keyword"
+            ],
+            "title": "Mode"
+          },
+          "score_kind": {
+            "type": "string",
+            "title": "Score Kind",
+            "description": "What the candidates' scores mean in this mode."
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/CandidateOut"
+            },
+            "type": "array",
+            "title": "Candidates",
+            "description": "The first 10 of the 20 candidates, before reranking."
+          },
+          "final": {
+            "items": {
+              "$ref": "#/components/schemas/FinalOut"
+            },
+            "type": "array",
+            "title": "Final",
+            "description": "The five chunks the answer model would see, after reranking."
+          },
+          "best_relevance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Best Relevance"
+          },
+          "would_refuse": {
+            "type": "boolean",
+            "title": "Would Refuse",
+            "description": "The best relevance is below the minimum, so no answer would be written."
+          }
+        },
+        "type": "object",
+        "required": [
+          "mode",
+          "score_kind",
+          "candidates",
+          "final",
+          "would_refuse"
+        ],
+        "title": "ModeResult"
       },
       "ModelsOut": {
         "properties": {
@@ -1076,6 +1345,129 @@
           "documents"
         ],
         "title": "RefusalOut"
+      },
+      "SearchRequest": {
+        "properties": {
+          "question": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Question"
+          },
+          "strategy": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "structure",
+              "semantic"
+            ],
+            "title": "Strategy",
+            "default": "structure"
+          },
+          "modes": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "hybrid",
+                "dense",
+                "keyword"
+              ]
+            },
+            "type": "array",
+            "maxItems": 3,
+            "minItems": 1,
+            "title": "Modes",
+            "description": "Which searches to run and compare. keyword needs no embedding."
+          },
+          "min_confidence": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Confidence",
+            "description": "Used only to say whether each mode would refuse."
+          }
+        },
+        "type": "object",
+        "required": [
+          "question"
+        ],
+        "title": "SearchRequest",
+        "examples": [
+          {
+            "modes": [
+              "hybrid",
+              "dense"
+            ],
+            "question": "Why does overfitting happen?",
+            "strategy": "structure"
+          }
+        ]
+      },
+      "SearchResponse": {
+        "properties": {
+          "question": {
+            "type": "string",
+            "title": "Question"
+          },
+          "strategy": {
+            "type": "string",
+            "enum": [
+              "fixed",
+              "structure",
+              "semantic"
+            ],
+            "title": "Strategy"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/ModeResult"
+            },
+            "type": "array",
+            "title": "Results"
+          },
+          "threshold": {
+            "type": "number",
+            "title": "Threshold"
+          },
+          "same_final": {
+            "type": "boolean",
+            "title": "Same Final",
+            "description": "Every mode would show the answer model the same five chunks."
+          },
+          "usage": {
+            "$ref": "#/components/schemas/UsageOut"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
+          "elapsed_seconds": {
+            "type": "number",
+            "title": "Elapsed Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "question",
+          "strategy",
+          "results",
+          "threshold",
+          "same_final",
+          "usage",
+          "warnings",
+          "elapsed_seconds"
+        ],
+        "title": "SearchResponse"
       },
       "SourceOut": {
         "properties": {
