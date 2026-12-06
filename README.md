@@ -32,6 +32,10 @@ It runs on free OpenRouter models.
 
 Around that core: an evaluation framework (a hand-checked golden set with a dev/test split, correctness, faithfulness, citation accuracy and retrieval relevance, and a chunking-strategy comparison), a FastAPI service and a Streamlit dashboard.
 
+## Project tracker
+
+The plan, the steps and their progress are tracked in Notion: **[RAG Pipeline With Hybrid Search Over Internal Documents](https://app.notion.com/p/2-RAG-Pipeline-With-Hybrid-Search-Over-Internal-Documents-426da0125d2580acbb56f2fd78ad98d4)**. A plain-language write-up of every finished step is in [`learning_log/`](learning_log/learning_log.md).
+
 ## Try it
 
 **Run the tests (no key needed).** They use pretend models.
